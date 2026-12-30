@@ -38,6 +38,7 @@ interface DashboardData {
     totalOutputTokens: number;
     estimatedCostUsd: number;
     hasEstimatedUsage?: boolean;
+    seededCount?: number;
   };
   questionTypes: Array<{ category: string; count: number }>;
   sentimentDistribution: Array<{ name: string; value: number; key: string }>;
@@ -117,6 +118,7 @@ function getStoredAdminKey(): string {
 export default function DashboardPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [hideSeeded, setHideSeeded] = useState(false);
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -134,6 +136,7 @@ export default function DashboardPage() {
       const params = new URLSearchParams();
       if (from) params.set('from', from);
       if (to) params.set('to', to);
+      if (hideSeeded) params.set('hideSeeded', 'true');
       const adminKey = getStoredAdminKey();
       const res = await fetch(`/api/dashboard?${params.toString()}`, {
         headers: adminKey ? { 'x-admin-key': adminKey } : {},
@@ -156,13 +159,14 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [from, to]);
+  }, [from, to, hideSeeded]);
 
   useEffect(() => {
     let active = true;
     const params = new URLSearchParams();
     if (from) params.set('from', from);
     if (to) params.set('to', to);
+    if (hideSeeded) params.set('hideSeeded', 'true');
     const adminKey = getStoredAdminKey();
 
     fetch(`/api/dashboard?${params.toString()}`, {
@@ -200,7 +204,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [from, to]);
+  }, [from, to, hideSeeded]);
 
   const handlePasscodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -254,8 +258,22 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Date Filter */}
+        {/* Date Filter & Seeded Toggle */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          {(data?.kpis.seededCount ?? 0) > 0 && !hideSeeded && (
+            <span className="rounded-full bg-amber-300/90 px-2.5 py-1 font-semibold text-[#075E54]">
+              Seeded demo data ({data?.kpis.seededCount})
+            </span>
+          )}
+          <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5">
+            <input
+              type="checkbox"
+              checked={hideSeeded}
+              onChange={(e) => setHideSeeded(e.target.checked)}
+              className="accent-[#25D366]"
+            />
+            <span>Hide seeded</span>
+          </label>
           <div className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5">
             <Calendar className="h-3.5 w-3.5" />
             <input

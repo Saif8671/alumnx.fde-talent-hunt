@@ -134,3 +134,55 @@ export async function GET(
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
+export async function DELETE(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const deviceId = req.nextUrl.searchParams.get('deviceId');
+
+    if (!isValidUuid(id) || !isValidDeviceId(deviceId)) {
+      return NextResponse.json(
+        { error: 'Valid conversation id and deviceId are required.' },
+        { status: 400 }
+      );
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: conversation, error: convError } = await supabase
+      .from('conversations')
+      .select('id, device_id')
+      .eq('id', id)
+      .single();
+
+    if (convError || !conversation) {
+      return NextResponse.json(
+        { error: 'Conversation not found.' },
+        { status: 404 }
+      );
+    }
+
+    if (conversation.device_id !== deviceId) {
+      return NextResponse.json(
+        { error: 'Forbidden: conversation belongs to another device.' },
+        { status: 403 }
+      );
+    }
+
+    // Cascade delete removes messages, usage_events, feedback, sentiment_evals, question_logs, resume_profiles
+    const { error: delError } = await supabase
+      .from('conversations')
+      .delete()
+      .eq('id', id);
+
+    if (delError) throw delError;
+
+    return NextResponse.json({ deleted: true, id });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Failed to delete conversation.';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

@@ -13,6 +13,7 @@ export async function GET(req: NextRequest) {
     }
     const fromParam = req.nextUrl.searchParams.get('from');
     const toParam = req.nextUrl.searchParams.get('to');
+    const hideSeeded = req.nextUrl.searchParams.get('hideSeeded') === 'true';
 
     const fromIso = fromParam
       ? new Date(`${fromParam}T00:00:00.000Z`).toISOString()
@@ -23,18 +24,18 @@ export async function GET(req: NextRequest) {
 
     const supabase = getSupabaseAdmin();
 
-    const applyRange = <
-      T extends {
-        gte: (column: string, value: string) => T;
-        lte: (column: string, value: string) => T;
-      },
-    >(
-      query: T
-    ): T => {
-      let q = query;
+    interface FilterChain {
+      gte: (column: string, value: string) => FilterChain;
+      lte: (column: string, value: string) => FilterChain;
+      eq: (column: string, value: boolean) => FilterChain;
+    }
+
+    const applyRange = <T>(query: T): T => {
+      let q = query as unknown as FilterChain;
       if (fromIso) q = q.gte('created_at', fromIso);
       if (toIso) q = q.lte('created_at', toIso);
-      return q;
+      if (hideSeeded) q = q.eq('is_seeded', false);
+      return q as unknown as T;
     };
 
     const [
@@ -49,7 +50,7 @@ export async function GET(req: NextRequest) {
       applyRange(
         supabase
           .from('conversations')
-          .select('id, title, created_at, updated_at')
+          .select('id, title, is_seeded, created_at, updated_at')
           .order('created_at', { ascending: false })
       ),
       applyRange(
@@ -301,6 +302,8 @@ export async function GET(req: NextRequest) {
       .sort((a, b) => b.count - a.count)
       .slice(0, 10);
 
+    const seededCount = conversations.filter((c) => Boolean(c.is_seeded)).length;
+
     return NextResponse.json({
       kpis: {
         totalConversations: conversations.length,
@@ -310,6 +313,7 @@ export async function GET(req: NextRequest) {
         totalOutputTokens,
         estimatedCostUsd: Number(estimatedCostUsd.toFixed(6)),
         hasEstimatedUsage,
+        seededCount,
       },
       questionTypes,
       sentimentDistribution,

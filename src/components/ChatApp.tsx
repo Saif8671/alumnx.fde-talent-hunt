@@ -5,8 +5,10 @@ import Link from 'next/link';
 import {
   BarChart3,
   Briefcase,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   ExternalLink,
   FileText,
   Frown,
@@ -17,6 +19,7 @@ import {
   Send,
   Smile,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 
@@ -126,6 +129,7 @@ export default function ChatApp() {
     costUsd: 0,
   });
   const [expandedUsage, setExpandedUsage] = useState<Record<string, boolean>>({});
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [loadingList, setLoadingList] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -243,6 +247,46 @@ export default function ChatApp() {
     setTotals({ inputTokens: 0, outputTokens: 0, costUsd: 0 });
     setError(null);
     setSidebarOpen(false);
+  };
+
+  const handleDeleteConversation = async (
+    e: React.MouseEvent,
+    convId: string
+  ) => {
+    e.stopPropagation();
+    if (!deviceId) return;
+    if (!window.confirm('Delete this conversation and its history?')) return;
+
+    try {
+      const res = await fetch(
+        `/api/conversations/${encodeURIComponent(convId)}?deviceId=${encodeURIComponent(deviceId)}`,
+        { method: 'DELETE' }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not delete conversation.');
+      }
+      setConversations((prev) => prev.filter((c) => c.id !== convId));
+      if (activeConversationId === convId) {
+        handleNewChat();
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to delete conversation.'
+      );
+    }
+  };
+
+  const handleCopyAnswer = async (msgId: string, content: string) => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedMsgId(msgId);
+      setTimeout(() => {
+        setCopiedMsgId((prev) => (prev === msgId ? null : prev));
+      }, 1500);
+    } catch {
+      // Ignore clipboard errors
+    }
   };
 
   const handleSend = async (e?: React.FormEvent) => {
@@ -499,11 +543,11 @@ export default function ChatApp() {
               {conversations.map((conv) => {
                 const isActive = conv.id === activeConversationId;
                 return (
-                  <li key={conv.id}>
+                  <li key={conv.id} className="group flex items-center hover:bg-[#f5f6f6]">
                     <button
                       type="button"
                       onClick={() => void openConversation(conv.id)}
-                      className={`flex w-full flex-col items-start px-4 py-3 text-left transition hover:bg-[#f5f6f6] ${
+                      className={`flex flex-1 flex-col items-start px-4 py-3 text-left transition ${
                         isActive ? 'bg-[#f0f2f5]' : ''
                       }`}
                     >
@@ -514,6 +558,15 @@ export default function ChatApp() {
                         {new Date(conv.updated_at).toLocaleDateString()} •{' '}
                         {formatTime(conv.updated_at)}
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => void handleDeleteConversation(e, conv.id)}
+                      className="mr-2 rounded p-1.5 text-[#667781] opacity-70 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
+                      title="Delete conversation"
+                      aria-label="Delete conversation"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </li>
                 );
@@ -789,6 +842,24 @@ export default function ChatApp() {
                           </div>
                         )}
                         <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyAnswer(msg.id, msg.content)}
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-[#54656f] transition hover:bg-white/80"
+                          title="Copy answer"
+                        >
+                          {copiedMsgId === msg.id ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-600" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              Copy
+                            </>
+                          )}
+                        </button>
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
