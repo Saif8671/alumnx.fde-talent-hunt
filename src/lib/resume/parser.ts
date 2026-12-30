@@ -1,6 +1,9 @@
 import mammoth from 'mammoth';
-import { getGeminiClient, type ModelCallMetrics } from '@/lib/gemini/client';
-import { RESUME_MODEL, calculateCostUsd } from '@/lib/config/pricing';
+import {
+  generateContentWithFallback,
+  type ModelCallMetrics,
+} from '@/lib/gemini/client';
+import { calculateCostUsd } from '@/lib/config/pricing';
 
 export interface ParsedResume {
   skills: string[];
@@ -50,10 +53,7 @@ export async function parseResumeFile(
   buffer: Buffer,
   mimeType: string
 ): Promise<ResumeParseResult> {
-  const ai = getGeminiClient();
-  const startedAt = Date.now();
-
-  let contents: Parameters<typeof ai.models.generateContent>[0]['contents'];
+  let contents: Parameters<typeof generateContentWithFallback>[0]['contents'];
 
   if (mimeType === 'application/pdf') {
     const base64 = buffer.toString('base64');
@@ -96,17 +96,13 @@ export async function parseResumeFile(
     ];
   }
 
-  const response = await ai.models.generateContent({
-    model: RESUME_MODEL,
+  const { response, model, latencyMs } = await generateContentWithFallback({
     contents,
-    config: {
-      systemInstruction: RESUME_PARSE_SYSTEM_PROMPT,
-      responseMimeType: 'application/json',
-      temperature: 0,
-    },
+    systemInstruction: RESUME_PARSE_SYSTEM_PROMPT,
+    responseMimeType: 'application/json',
+    temperature: 0,
   });
 
-  const latencyMs = Date.now() - startedAt;
   const inputTokens = response.usageMetadata?.promptTokenCount ?? 0;
   const outputTokens = response.usageMetadata?.candidatesTokenCount ?? 0;
 
@@ -138,10 +134,10 @@ export async function parseResumeFile(
   return {
     parsed,
     metrics: {
-      model: RESUME_MODEL,
+      model,
       inputTokens,
       outputTokens,
-      costUsd: calculateCostUsd(RESUME_MODEL, inputTokens, outputTokens),
+      costUsd: calculateCostUsd(model, inputTokens, outputTokens),
       latencyMs,
     },
   };

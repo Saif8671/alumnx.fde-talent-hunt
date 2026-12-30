@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
-import { getKnowledgeBase } from '@/lib/kb/loader';
 import { scoreAndRankJobs } from '@/lib/jobs/scoring';
 import { explainJobsAndSuggestPrograms } from '@/lib/gemini/resume-explain';
 import type { RawJobListing } from '@/lib/mcp/jobs';
@@ -181,12 +180,10 @@ export async function POST(req: NextRequest) {
       updatedSelfReported
     );
 
-    const kbText = getKnowledgeBase();
     const explanation = await explainJobsAndSuggestPrograms(
       reRanked,
       parsedProfile,
-      updatedSelfReported,
-      kbText
+      updatedSelfReported
     );
 
     const enrichedJobs = reRanked.map((j) => ({

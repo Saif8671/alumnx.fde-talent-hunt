@@ -1,15 +1,16 @@
 import { GoogleGenAI } from '@google/genai';
 import {
-  CHAT_MODEL,
-  CLASSIFIER_MODEL,
+  FALLBACK_GENERATION_MODEL,
+  GENERATION_MODEL,
   calculateCostUsd,
 } from '@/lib/config/pricing';
 import {
-  buildKnowledgeBaseSystemPrompt,
+  buildChunkedKbSystemPrompt,
   MISSING_KB_RESPONSE,
 } from '@/lib/kb/loader';
 
 let cachedAi: GoogleGenAI | null = null;
+let resolvedGenerationModel: string | null = null;
 
 export function getGeminiClient(): GoogleGenAI {
   if (cachedAi) return cachedAi;
@@ -23,6 +24,82 @@ export function getGeminiClient(): GoogleGenAI {
 
   cachedAi = new GoogleGenAI({ apiKey });
   return cachedAi;
+}
+
+async function resolveFlashLiteModel(ai: GoogleGenAI): Promise<string> {
+  if (resolvedGenerationModel) return resolvedGenerationModel;
+  try {
+    const pager = await ai.models.list();
+    const names: string[] = [];
+    for await (const m of pager) {
+      if (m.name) names.push(m.name.replace(/^models\//, ''));
+    }
+    if (names.includes(GENERATION_MODEL)) {
+      resolvedGenerationModel = GENERATION_MODEL;
+    } else {
+      const flashLite = names.find((n) => n.includes('flash-lite'));
+      resolvedGenerationModel = flashLite ?? FALLBACK_GENERATION_MODEL;
+      console.info(
+        `[Gemini] ${GENERATION_MODEL} not listed; selected ${resolvedGenerationModel}`
+      );
+    }
+  } catch {
+    resolvedGenerationModel = FALLBACK_GENERATION_MODEL;
+  }
+  return resolvedGenerationModel;
+}
+
+export async function generateContentWithFallback(params: {
+  contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
+  systemInstruction?: string;
+  responseMimeType?: string;
+  temperature?: number;
+}) {
+  const ai = getGeminiClient();
+  const primaryModel = resolvedGenerationModel ?? GENERATION_MODEL;
+  const startedAt = Date.now();
+
+  try {
+    const response = await ai.models.generateContent({
+      model: primaryModel,
+      contents: params.contents,
+      config: {
+        systemInstruction: params.systemInstruction,
+        responseMimeType: params.responseMimeType,
+        temperature: params.temperature ?? 0.2,
+      },
+    });
+    return {
+      response,
+      model: primaryModel,
+      latencyMs: Date.now() - startedAt,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      msg.includes('404') ||
+      msg.toLowerCase().includes('not found') ||
+      msg.toLowerCase().includes('not supported')
+    ) {
+      const fallbackModel = await resolveFlashLiteModel(ai);
+      const retryStart = Date.now();
+      const response = await ai.models.generateContent({
+        model: fallbackModel,
+        contents: params.contents,
+        config: {
+          systemInstruction: params.systemInstruction,
+          responseMimeType: params.responseMimeType,
+          temperature: params.temperature ?? 0.2,
+        },
+      });
+      return {
+        response,
+        model: fallbackModel,
+        latencyMs: Date.now() - retryStart,
+      };
+    }
+    throw err;
+  }
 }
 
 export interface ChatHistoryItem {
@@ -46,11 +123,8 @@ export interface ChatReplyResult {
 export async function generateKbChatReply(
   history: ChatHistoryItem[],
   userMessage: string,
-  kbText: string
+  passages: string[]
 ): Promise<ChatReplyResult> {
-  const ai = getGeminiClient();
-  const startedAt = Date.now();
-
   const contents = [
     ...history.map((m) => ({
       role: m.role === 'assistant' ? ('model' as const) : ('user' as const),
@@ -62,28 +136,23 @@ export async function generateKbChatReply(
     },
   ];
 
-  const response = await ai.models.generateContent({
-    model: CHAT_MODEL,
+  const { response, model, latencyMs } = await generateContentWithFallback({
     contents,
-    config: {
-      systemInstruction: buildKnowledgeBaseSystemPrompt(kbText),
-      temperature: 0.2,
-    },
+    systemInstruction: buildChunkedKbSystemPrompt(passages),
+    temperature: 0.2,
   });
 
-  const latencyMs = Date.now() - startedAt;
   const inputTokens = response.usageMetadata?.promptTokenCount ?? 0;
   const outputTokens = response.usageMetadata?.candidatesTokenCount ?? 0;
-  const text =
-    response.text?.trim() || MISSING_KB_RESPONSE;
+  const text = response.text?.trim() || MISSING_KB_RESPONSE;
 
   return {
     text,
     metrics: {
-      model: CHAT_MODEL,
+      model,
       inputTokens,
       outputTokens,
-      costUsd: calculateCostUsd(CHAT_MODEL, inputTokens, outputTokens),
+      costUsd: calculateCostUsd(model, inputTokens, outputTokens),
       latencyMs,
     },
   };
@@ -110,9 +179,6 @@ export async function classifyQuestion(
   question: string,
   answer: string
 ): Promise<ClassificationResult> {
-  const ai = getGeminiClient();
-  const startedAt = Date.now();
-
   const prompt = [
     'Classify the user question into exactly one category and determine whether the assistant answered it from the Knowledge Base.',
     `Allowed categories: ${QUESTION_CATEGORIES.join(', ')}.`,
@@ -123,16 +189,12 @@ export async function classifyQuestion(
     `Assistant answer: ${answer}`,
   ].join('\n');
 
-  const response = await ai.models.generateContent({
-    model: CLASSIFIER_MODEL,
+  const { response, model, latencyMs } = await generateContentWithFallback({
     contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-      temperature: 0,
-    },
+    responseMimeType: 'application/json',
+    temperature: 0,
   });
 
-  const latencyMs = Date.now() - startedAt;
   const inputTokens = response.usageMetadata?.promptTokenCount ?? 0;
   const outputTokens = response.usageMetadata?.candidatesTokenCount ?? 0;
 
@@ -163,10 +225,10 @@ export async function classifyQuestion(
     category,
     answeredFromKb,
     metrics: {
-      model: CLASSIFIER_MODEL,
+      model,
       inputTokens,
       outputTokens,
-      costUsd: calculateCostUsd(CLASSIFIER_MODEL, inputTokens, outputTokens),
+      costUsd: calculateCostUsd(model, inputTokens, outputTokens),
       latencyMs,
     },
   };

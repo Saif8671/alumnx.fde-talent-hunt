@@ -1,0 +1,155 @@
+import { getSupabaseAdmin } from '@/lib/supabase/server';
+import {
+  EMBEDDING_DIMENSIONS,
+  EMBEDDING_MODEL,
+  KB_SIMILARITY_THRESHOLD,
+  KB_TOP_K,
+  calculateCostUsd,
+} from '@/lib/config/pricing';
+import {
+  generateContentWithFallback,
+  getGeminiClient,
+  type ChatHistoryItem,
+  type ModelCallMetrics,
+} from '@/lib/gemini/client';
+
+export interface RetrievedChunk {
+  id: string;
+  section: string;
+  page: number | null;
+  chunk_index: number;
+  content: string;
+  similarity: number;
+}
+
+export function isShortFollowUp(
+  message: string,
+  history: ChatHistoryItem[]
+): boolean {
+  if (history.length === 0) return false;
+  const trimmed = message.trim();
+  if (trimmed.length <= 55) return true;
+  return /\b(it|that|this|they|them|those|their|fee|cost|much|when|where)\b/i.test(
+    trimmed
+  );
+}
+
+export async function rewriteFollowUpQuestion(
+  message: string,
+  history: ChatHistoryItem[]
+): Promise<{ standaloneQuestion: string; metrics: ModelCallMetrics }> {
+  const recent = history
+    .slice(-6)
+    .map((m) => `${m.role.toUpperCase()}: ${m.content.slice(0, 300)}`)
+    .join('\n');
+
+  const prompt = [
+    'Rewrite the follow-up user question into a clear, standalone search question using the conversation history.',
+    'Do not answer the question. Return ONLY the rewritten standalone question.',
+    '',
+    'Conversation history:',
+    recent,
+    '',
+    `Follow-up question: ${message}`,
+  ].join('\n');
+
+  const { response, model, latencyMs } = await generateContentWithFallback({
+    contents: prompt,
+    temperature: 0,
+  });
+
+  const inputTokens = response.usageMetadata?.promptTokenCount ?? 0;
+  const outputTokens = response.usageMetadata?.candidatesTokenCount ?? 0;
+  const standaloneQuestion = response.text?.trim() || message;
+
+  return {
+    standaloneQuestion,
+    metrics: {
+      model,
+      inputTokens,
+      outputTokens,
+      costUsd: calculateCostUsd(model, inputTokens, outputTokens),
+      latencyMs,
+    },
+  };
+}
+
+export async function embedText(text: string): Promise<{
+  embedding: number[];
+  metrics: ModelCallMetrics;
+}> {
+  const ai = getGeminiClient();
+  const startedAt = Date.now();
+
+  const res = await ai.models.embedContent({
+    model: EMBEDDING_MODEL,
+    contents: text,
+    config: { outputDimensionality: EMBEDDING_DIMENSIONS },
+  });
+
+  const latencyMs = Date.now() - startedAt;
+  const embedding = res.embeddings?.[0]?.values ?? [];
+  const inputTokens = Math.max(1, Math.ceil(text.length / 4));
+
+  return {
+    embedding,
+    metrics: {
+      model: EMBEDDING_MODEL,
+      inputTokens,
+      outputTokens: 0,
+      costUsd: calculateCostUsd(EMBEDDING_MODEL, inputTokens, 0),
+      latencyMs,
+    },
+  };
+}
+
+export async function retrieveKbChunks(
+  queryText: string,
+  minSimilarity = KB_SIMILARITY_THRESHOLD,
+  matchCount = KB_TOP_K
+): Promise<{
+  chunks: RetrievedChunk[];
+  bestSimilarity: number;
+  passedThreshold: boolean;
+  embedMetrics: ModelCallMetrics;
+}> {
+  const { embedding, metrics: embedMetrics } = await embedText(queryText);
+
+  if (embedding.length === 0) {
+    return {
+      chunks: [],
+      bestSimilarity: 0,
+      passedThreshold: false,
+      embedMetrics,
+    };
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase.rpc('match_kb_chunks', {
+    query_embedding: embedding,
+    match_count: matchCount,
+    min_similarity: 0.0,
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  const allChunks = (data ?? []) as RetrievedChunk[];
+  const bestSimilarity =
+    allChunks.length > 0
+      ? Number(Math.max(...allChunks.map((c) => Number(c.similarity ?? 0))).toFixed(4))
+      : 0;
+
+  const passedThreshold = bestSimilarity >= minSimilarity;
+  const filteredChunks = allChunks.filter(
+    (c) => Number(c.similarity ?? 0) >= minSimilarity
+  );
+
+  return {
+    chunks: passedThreshold ? filteredChunks : [],
+    bestSimilarity,
+    passedThreshold,
+    embedMetrics,
+  };
+}

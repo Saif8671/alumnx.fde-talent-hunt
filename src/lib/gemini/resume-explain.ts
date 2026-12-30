@@ -1,5 +1,13 @@
-import { getGeminiClient, type ModelCallMetrics } from '@/lib/gemini/client';
-import { RESUME_MODEL, calculateCostUsd } from '@/lib/config/pricing';
+import {
+  generateContentWithFallback,
+  type ModelCallMetrics,
+} from '@/lib/gemini/client';
+import {
+  GENERATION_MODEL,
+  KB_SIMILARITY_THRESHOLD,
+  calculateCostUsd,
+} from '@/lib/config/pricing';
+import { retrieveKbChunks } from '@/lib/kb/retrieve';
 import type { ScoredJob } from '@/lib/jobs/scoring';
 import type { ParsedResume } from '@/lib/resume/parser';
 
@@ -7,20 +15,20 @@ export interface JobExplainResult {
   reasonsByJobId: Record<string, string>;
   programSuggestion: string | null;
   metrics: ModelCallMetrics;
+  embedMetrics?: ModelCallMetrics;
 }
 
 export async function explainJobsAndSuggestPrograms(
   jobs: ScoredJob[],
   parsed: ParsedResume,
-  selfReportedSkills: string[],
-  kbText: string
+  selfReportedSkills: string[]
 ): Promise<JobExplainResult> {
   if (jobs.length === 0) {
     return {
       reasonsByJobId: {},
       programSuggestion: null,
       metrics: {
-        model: RESUME_MODEL,
+        model: GENERATION_MODEL,
         inputTokens: 0,
         outputTokens: 0,
         costUsd: 0,
@@ -29,17 +37,36 @@ export async function explainJobsAndSuggestPrograms(
     };
   }
 
-  const ai = getGeminiClient();
-  const startedAt = Date.now();
-
   const allMissing = Array.from(
     new Set(jobs.flatMap((j) => j.missingSkills))
-  ).slice(0, 12);
+  ).slice(0, 10);
 
-  const prompt = [
+  // Search kb_chunks for missing skills
+  let programPassages: string[] = [];
+  let embedMetrics: ModelCallMetrics | undefined;
+
+  if (allMissing.length > 0) {
+    try {
+      const retrieval = await retrieveKbChunks(
+        `Alumnx program curriculum week covering ${allMissing.join(', ')}`,
+        KB_SIMILARITY_THRESHOLD,
+        3
+      );
+      embedMetrics = retrieval.embedMetrics;
+      if (retrieval.passedThreshold) {
+        programPassages = retrieval.chunks.map((c) => c.content);
+      }
+    } catch {
+      // If kb_chunks not populated yet, skip program suggestion safely
+    }
+  }
+
+  const promptParts = [
     'You are helping a candidate understand their top job matches.',
     'Task 1: For each job below, write ONE concise sentence explaining why it fits the candidate and which key skills are not shown on the resume.',
-    'Task 2: Check the KNOWLEDGE BASE below. If any of the candidate missing skills are explicitly covered by a specific Alumnx program week in the Knowledge Base, write a 1-2 sentence suggestion naming that program week. If NOTHING in the Knowledge Base covers those missing skills, set "program_suggestion" to null.',
+    programPassages.length > 0
+      ? 'Task 2: Check the KNOWLEDGE BASE PASSAGES below. If any of the candidate missing skills are explicitly covered by a specific Alumnx program or curriculum week in those passages, write a 1-2 sentence suggestion naming that program week. Otherwise set "program_suggestion" to null.'
+      : 'Task 2: Set "program_suggestion" to null.',
     'Return valid JSON: { "reasons": { "<job_id>": "<one line>" }, "program_suggestion": string | null }',
     '',
     `Candidate skills (resume): ${parsed.skills.join(', ')}`,
@@ -57,22 +84,23 @@ export async function explainJobsAndSuggestPrograms(
         missingSkills: j.missingSkills,
       }))
     ),
-    '',
-    '--- KNOWLEDGE BASE START ---',
-    kbText,
-    '--- KNOWLEDGE BASE END ---',
-  ].join('\n');
+  ];
 
-  const response = await ai.models.generateContent({
-    model: RESUME_MODEL,
-    contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-      temperature: 0.2,
-    },
+  if (programPassages.length > 0) {
+    promptParts.push(
+      '',
+      '--- KNOWLEDGE BASE PASSAGES START ---',
+      programPassages.join('\n\n---\n\n'),
+      '--- KNOWLEDGE BASE PASSAGES END ---'
+    );
+  }
+
+  const { response, model, latencyMs } = await generateContentWithFallback({
+    contents: promptParts.join('\n'),
+    responseMimeType: 'application/json',
+    temperature: 0.2,
   });
 
-  const latencyMs = Date.now() - startedAt;
   const inputTokens = response.usageMetadata?.promptTokenCount ?? 0;
   const outputTokens = response.usageMetadata?.candidatesTokenCount ?? 0;
 
@@ -88,6 +116,7 @@ export async function explainJobsAndSuggestPrograms(
       reasonsByJobId = parsedJson.reasons;
     }
     if (
+      programPassages.length > 0 &&
       typeof parsedJson.program_suggestion === 'string' &&
       parsedJson.program_suggestion.trim().length > 0
     ) {
@@ -110,11 +139,12 @@ export async function explainJobsAndSuggestPrograms(
     reasonsByJobId,
     programSuggestion,
     metrics: {
-      model: RESUME_MODEL,
+      model,
       inputTokens,
       outputTokens,
-      costUsd: calculateCostUsd(RESUME_MODEL, inputTokens, outputTokens),
+      costUsd: calculateCostUsd(model, inputTokens, outputTokens),
       latencyMs,
     },
+    embedMetrics,
   };
 }

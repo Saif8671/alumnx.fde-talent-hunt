@@ -1,12 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
-import { getKnowledgeBase } from '@/lib/kb/loader';
+import { MISSING_KB_RESPONSE } from '@/lib/kb/loader';
+import {
+  isShortFollowUp,
+  retrieveKbChunks,
+  rewriteFollowUpQuestion,
+} from '@/lib/kb/retrieve';
 import {
   classifyQuestion,
   generateKbChatReply,
   type ChatHistoryItem,
+  type ModelCallMetrics,
 } from '@/lib/gemini/client';
 import { evaluateConversationSentiment } from '@/lib/gemini/sentiment';
+import {
+  KB_SIMILARITY_THRESHOLD,
+  KB_TOP_K,
+} from '@/lib/config/pricing';
 import {
   checkRateLimit,
   isValidDeviceId,
@@ -136,7 +146,6 @@ export async function POST(req: NextRequest) {
       throw userMsgErr ?? new Error('Failed to save user message.');
     }
 
-    // Update conversation title if it was still "New chat"
     if (!isNewConversation && history.length === 0) {
       const title =
         rawMessage.length > 48 ? `${rawMessage.slice(0, 48)}...` : rawMessage;
@@ -146,17 +155,53 @@ export async function POST(req: NextRequest) {
         .eq('id', conversationId);
     }
 
-    const kbText = getKnowledgeBase();
-    const reply = await generateKbChatReply(history, rawMessage, kbText);
+    // 1. Rewrite short follow-up if needed
+    let searchQuery = rawMessage;
+    let rewriteMetrics: ModelCallMetrics | null = null;
+    if (isShortFollowUp(rawMessage, history)) {
+      const rewritten = await rewriteFollowUpQuestion(rawMessage, history);
+      searchQuery = rewritten.standaloneQuestion;
+      rewriteMetrics = rewritten.metrics;
+    }
 
-    // Save assistant message
+    // 2. Embed question and retrieve top 5 chunks from pgvector
+    const retrieval = await retrieveKbChunks(
+      searchQuery,
+      KB_SIMILARITY_THRESHOLD,
+      KB_TOP_K
+    );
+
+    let replyText = MISSING_KB_RESPONSE;
+    let answerMetrics: ModelCallMetrics | null = null;
+    const chunkIds = retrieval.chunks.map((c) => c.id);
+    const sections = Array.from(
+      new Set(retrieval.chunks.map((c) => c.section))
+    );
+
+    // 3. Only call answer model if best similarity >= threshold
+    if (retrieval.passedThreshold && retrieval.chunks.length > 0) {
+      const reply = await generateKbChatReply(
+        history,
+        rawMessage,
+        retrieval.chunks.map((c) => c.content)
+      );
+      replyText = reply.text;
+      answerMetrics = reply.metrics;
+    }
+
+    // Save assistant message with chunkIds & bestSimilarity in metadata
     const { data: assistantMsgRow, error: assistantMsgErr } = await supabase
       .from('messages')
       .insert({
         conversation_id: conversationId,
         role: 'assistant',
-        content: reply.text,
+        content: replyText,
         kind: 'text',
+        metadata: {
+          chunkIds,
+          sections,
+          bestSimilarity: retrieval.bestSimilarity,
+        },
       })
       .select('id, role, content, kind, metadata, created_at')
       .single();
@@ -165,27 +210,55 @@ export async function POST(req: NextRequest) {
       throw assistantMsgErr ?? new Error('Failed to save assistant message.');
     }
 
-    // Log chat usage
-    await supabase.from('usage_events').insert({
+    // Log kb_rewrite, kb_embed, and kb_answer separately in usage_events
+    const usageInserts: Array<Record<string, unknown>> = [];
+    if (rewriteMetrics) {
+      usageInserts.push({
+        conversation_id: conversationId,
+        message_id: assistantMsgRow.id,
+        stage: 'kb_rewrite',
+        model: rewriteMetrics.model,
+        input_tokens: rewriteMetrics.inputTokens,
+        output_tokens: rewriteMetrics.outputTokens,
+        cost_usd: rewriteMetrics.costUsd,
+        latency_ms: rewriteMetrics.latencyMs,
+      });
+    }
+    usageInserts.push({
       conversation_id: conversationId,
       message_id: assistantMsgRow.id,
-      stage: 'chat',
-      model: reply.metrics.model,
-      input_tokens: reply.metrics.inputTokens,
-      output_tokens: reply.metrics.outputTokens,
-      cost_usd: reply.metrics.costUsd,
-      latency_ms: reply.metrics.latencyMs,
+      stage: 'kb_embed',
+      model: retrieval.embedMetrics.model,
+      input_tokens: retrieval.embedMetrics.inputTokens,
+      output_tokens: 0,
+      cost_usd: retrieval.embedMetrics.costUsd,
+      latency_ms: retrieval.embedMetrics.latencyMs,
     });
+    if (answerMetrics) {
+      usageInserts.push({
+        conversation_id: conversationId,
+        message_id: assistantMsgRow.id,
+        stage: 'kb_answer',
+        model: answerMetrics.model,
+        input_tokens: answerMetrics.inputTokens,
+        output_tokens: answerMetrics.outputTokens,
+        cost_usd: answerMetrics.costUsd,
+        latency_ms: answerMetrics.latencyMs,
+      });
+    }
+    await supabase.from('usage_events').insert(usageInserts);
 
-    // Classify question with Flash-Lite
-    const classification = await classifyQuestion(rawMessage, reply.text);
+    // Classify question (and force answered_from_kb = false if below threshold)
+    const classification = await classifyQuestion(rawMessage, replyText);
+    const answeredFromKb =
+      retrieval.passedThreshold && classification.answeredFromKb;
 
     await Promise.all([
       supabase.from('question_logs').insert({
         message_id: assistantMsgRow.id,
         conversation_id: conversationId,
         category: classification.category,
-        answered_from_kb: classification.answeredFromKb,
+        answered_from_kb: answeredFromKb,
       }),
       supabase.from('usage_events').insert({
         conversation_id: conversationId,
@@ -215,7 +288,7 @@ export async function POST(req: NextRequest) {
         const sentimentRes = await evaluateConversationSentiment([
           ...history,
           { role: 'user', content: rawMessage },
-          { role: 'assistant', content: reply.text },
+          { role: 'assistant', content: replyText },
         ]);
         await Promise.all([
           supabase.from('sentiment_evals').insert({
@@ -239,7 +312,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Fetch updated conversation totals
     const { data: allUsage } = await supabase
       .from('usage_events')
       .select('input_tokens, output_tokens, cost_usd')
@@ -254,27 +326,45 @@ export async function POST(req: NextRequest) {
       { inputTokens: 0, outputTokens: 0, costUsd: 0 }
     );
 
+    const msgInputTokens =
+      (rewriteMetrics?.inputTokens ?? 0) +
+      retrieval.embedMetrics.inputTokens +
+      (answerMetrics?.inputTokens ?? 0) +
+      classification.metrics.inputTokens;
+    const msgOutputTokens =
+      (rewriteMetrics?.outputTokens ?? 0) +
+      (answerMetrics?.outputTokens ?? 0) +
+      classification.metrics.outputTokens;
+    const msgCostUsd = Number(
+      (
+        (rewriteMetrics?.costUsd ?? 0) +
+        retrieval.embedMetrics.costUsd +
+        (answerMetrics?.costUsd ?? 0) +
+        classification.metrics.costUsd
+      ).toFixed(8)
+    );
+
     const messageUsage = {
-      inputTokens:
-        reply.metrics.inputTokens + classification.metrics.inputTokens,
-      outputTokens:
-        reply.metrics.outputTokens + classification.metrics.outputTokens,
-      costUsd: Number(
-        (reply.metrics.costUsd + classification.metrics.costUsd).toFixed(8)
-      ),
-      model: reply.metrics.model,
-      latencyMs: reply.metrics.latencyMs,
+      inputTokens: msgInputTokens,
+      outputTokens: msgOutputTokens,
+      costUsd: msgCostUsd,
+      model: answerMetrics?.model ?? classification.metrics.model,
+      latencyMs:
+        (rewriteMetrics?.latencyMs ?? 0) +
+        retrieval.embedMetrics.latencyMs +
+        (answerMetrics?.latencyMs ?? 0),
     };
 
     return NextResponse.json({
       conversationId,
       userMessage: userMsgRow,
       assistantMessage: assistantMsgRow,
+      sources: sections,
       messageUsage,
       conversationTotals,
       classification: {
         category: classification.category,
-        answeredFromKb: classification.answeredFromKb,
+        answeredFromKb,
       },
     });
   } catch (err) {

@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
-import { getKnowledgeBase } from '@/lib/kb/loader';
 import { parseResumeFile } from '@/lib/resume/parser';
 import { searchJobsViaMcp } from '@/lib/mcp/jobs';
 import { deduplicateJobs, scoreAndRankJobs } from '@/lib/jobs/scoring';
@@ -189,13 +188,11 @@ export async function POST(req: NextRequest) {
     const deduped = deduplicateJobs(mcpJobs);
     const topJobs = scoreAndRankJobs(deduped, parsed, []);
 
-    // Step 4 & 6: Explain + check KB for program week
-    const kbText = getKnowledgeBase();
+    // Step 4 & 6: Explain + check kb_chunks for program week
     const explanation = await explainJobsAndSuggestPrograms(
       topJobs,
       parsed,
-      [],
-      kbText
+      []
     );
 
     const enrichedJobs = topJobs.map((j) => ({

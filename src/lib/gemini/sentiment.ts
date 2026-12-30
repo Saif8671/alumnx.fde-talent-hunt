@@ -1,5 +1,8 @@
-import { getGeminiClient, type ModelCallMetrics } from '@/lib/gemini/client';
-import { SENTIMENT_MODEL, calculateCostUsd } from '@/lib/config/pricing';
+import {
+  generateContentWithFallback,
+  type ModelCallMetrics,
+} from '@/lib/gemini/client';
+import { calculateCostUsd } from '@/lib/config/pricing';
 
 export type SentimentLabel = 'happy' | 'neutral' | 'not_happy';
 
@@ -12,9 +15,6 @@ export interface SentimentEvalResult {
 export async function evaluateConversationSentiment(
   messages: Array<{ role: string; content: string }>
 ): Promise<SentimentEvalResult> {
-  const ai = getGeminiClient();
-  const startedAt = Date.now();
-
   const transcript = messages
     .slice(-12)
     .map((m) => `${m.role.toUpperCase()}: ${m.content.slice(0, 400)}`)
@@ -29,16 +29,12 @@ export async function evaluateConversationSentiment(
     transcript,
   ].join('\n');
 
-  const response = await ai.models.generateContent({
-    model: SENTIMENT_MODEL,
+  const { response, model, latencyMs } = await generateContentWithFallback({
     contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-      temperature: 0,
-    },
+    responseMimeType: 'application/json',
+    temperature: 0,
   });
 
-  const latencyMs = Date.now() - startedAt;
   const inputTokens = response.usageMetadata?.promptTokenCount ?? 0;
   const outputTokens = response.usageMetadata?.candidatesTokenCount ?? 0;
 
@@ -71,10 +67,10 @@ export async function evaluateConversationSentiment(
     sentiment,
     confidence,
     metrics: {
-      model: SENTIMENT_MODEL,
+      model,
       inputTokens,
       outputTokens,
-      costUsd: calculateCostUsd(SENTIMENT_MODEL, inputTokens, outputTokens),
+      costUsd: calculateCostUsd(model, inputTokens, outputTokens),
       latencyMs,
     },
   };

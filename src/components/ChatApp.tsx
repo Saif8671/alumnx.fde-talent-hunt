@@ -661,6 +661,9 @@ export default function ChatApp() {
                   typeof msg.metadata?.gapSkill === 'string'
                     ? msg.metadata.gapSkill
                     : null;
+                const sources = Array.isArray(msg.metadata?.sections)
+                  ? (msg.metadata.sections as string[])
+                  : [];
                 const isLatestMessage = idx === messages.length - 1;
 
                 return (
@@ -758,9 +761,25 @@ export default function ChatApp() {
                       </div>
                     </div>
 
-                    {/* Assistant message footer: Feedback + Expandable Token/Cost */}
+                    {/* Assistant message footer: Source chips + Feedback + Expandable Token/Cost */}
                     {!isUser && (
-                      <div className="mt-1 flex flex-wrap items-center gap-3 pl-1">
+                      <div className="mt-1 flex flex-col gap-1 pl-1">
+                        {sources.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[10px] font-medium text-[#667781]">
+                              Sources:
+                            </span>
+                            {sources.map((sec) => (
+                              <span
+                                key={sec}
+                                className="rounded-full border border-[#d1d7db] bg-white/90 px-2 py-0.5 text-[10px] text-[#075E54]"
+                              >
+                                {sec}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-3">
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
@@ -834,6 +853,7 @@ export default function ChatApp() {
                             )}
                           </div>
                         )}
+                        </div>
                       </div>
                     )}
                   </div>

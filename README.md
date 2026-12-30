@@ -1,6 +1,6 @@
 # Alumnx AI Assistant
 
-A WhatsApp-style AI assistant built for **Alumnx AI Labs** (Hyderabad) for the Alumnx AI FDE Talent Hunt. It combines a strictly grounded Knowledge Base chat, resume analysis & job matching via the Alumnx Jobs MCP server, and an analytics dashboard tracking token usage, cost, human feedback, and AI sentiment.
+A WhatsApp-style AI assistant built for **Alumnx AI Labs** (Hyderabad) for the Alumnx AI FDE Talent Hunt. It combines a pgvector-grounded Knowledge Base chat, resume analysis & job matching via the Alumnx Jobs MCP server, and an analytics dashboard tracking token usage, cost, human feedback, and AI sentiment.
 
 ## Live Deployment
 
@@ -10,28 +10,28 @@ A WhatsApp-style AI assistant built for **Alumnx AI Labs** (Hyderabad) for the A
 
 1. **Knowledge Base Chat (`/`)**:
    - WhatsApp-style UI with conversation history per browser `device_id` (stored in `localStorage`, enforced server-side).
-   - Answers strictly from `knowledge-base.md` using Gemini (`gemini-2.5-flash`), and replies `"I could not find that in the Alumnx Knowledge Base."` when information is absent.
-   - Classifies each question (`Programs and Courses`, `Job Opportunities`, `Admission and Cohorts`, `Career Guidance`, `Talent Hunt`, `Others`) and flags `answered_from_kb` using `gemini-2.5-flash-lite`.
-   - Tracks real input/output tokens, latency, and estimated USD cost per message and per conversation.
+   - Retrieves top-5 relevant chunks from Supabase `pgvector` (`kb_chunks`) using `gemini-embedding-001` (768 dimensions) and answers strictly from those passages using `gemini-3.1-flash-lite` (with automatic fallback to the nearest `flash-lite` model if unavailable).
+   - Rewrites short follow-up questions (`kb_rewrite`) before embedding, refuses out-of-KB queries below the similarity threshold (`0.55`) without calling the answer model, and displays source section chips under each answer.
+   - Classifies each question and tracks real input/output tokens, latency, and estimated USD cost per stage (`kb_rewrite`, `kb_embed`, `kb_answer`, `classify`, `sentiment`).
 
 2. **Resume Upload & MCP Job Matching (`/api/resume`, `/api/resume/confirm-skill`)**:
    - Accepts `.pdf` (sent as inline file data to Gemini) and `.docx` (extracted in-memory via `mammoth`) up to 5 MB.
    - Never stores raw resume files or full resume text.
    - Connects to the Alumnx Jobs MCP server via `@modelcontextprotocol/sdk`, discovers tool schemas, blocks `post_job`, and runs `search_jobs_by_resume` + 3–4 `search_jobs_by_keyword` queries.
    - Deduplicates and scores jobs deterministically in code (skill overlap, title match, seniority fit; missing info treated as unknown).
-   - Asks targeted gap questions; confirming a skill adds it to `self_reported_skills` (labelled separately from resume-backed skills) and re-ranks jobs.
+   - Queries `kb_chunks` for real skill gaps and suggests a program week only if a chunk meets the similarity threshold.
 
 3. **Feedback, Sentiment & Analytics Dashboard (`/dashboard`)**:
    - Per-message human feedback (`Happy`, `Neutral`, `Not happy`) stored in `feedback`.
-   - Automated `gemini-2.5-flash-lite` conversation sentiment evaluation stored separately in `sentiment_evals` (never merged with or overwriting human feedback).
+   - Automated Flash-Lite conversation sentiment evaluation stored separately in `sentiment_evals` (never merged with or overwriting human feedback).
    - Recharts dashboard with date filtering, KPIs, question category bars, sentiment donut, Human vs AI feedback split, daily token/cost trend, cost by stage, unanswered questions, common missing resume skills, and per-conversation drill-down.
 
 ## Architecture Overview
 
 - **Frontend**: Next.js 16 (App Router, TypeScript), Tailwind CSS, Recharts, Lucide icons.
 - **Backend**: Next.js Route Handlers (`src/app/api/*`) — all database, Gemini, and MCP calls are server-side only.
-- **Database**: Supabase Postgres (`supabase/migrations/001_initial_schema.sql`) accessed via `SUPABASE_SERVICE_ROLE_KEY`.
-- **AI**: `@google/genai` SDK (`gemini-2.5-flash` for chat/resume/explanations, `gemini-2.5-flash-lite` for classification & sentiment).
+- **Database**: Supabase Postgres (`supabase/migrations/001_initial_schema.sql` and `supabase/migrations/002_pgvector_kb_chunks.sql`) accessed via `SUPABASE_SERVICE_ROLE_KEY`.
+- **AI & Embeddings**: `@google/genai` SDK (`gemini-3.1-flash-lite` for generation, `gemini-embedding-001` for 768-d embeddings).
 - **MCP**: `@modelcontextprotocol/sdk` (`StreamableHTTPClientTransport` with `SSEClientTransport` fallback).
 
 ## Setup Steps
@@ -41,19 +41,50 @@ A WhatsApp-style AI assistant built for **Alumnx AI Labs** (Hyderabad) for the A
    npm install
    ```
 2. **Configure environment variables**:
-   Copy `.env.example` to `.env.local` and fill in the values (never commit `.env.local`):
+   Copy `.env.example` to `.env.local` and fill in:
    - `GEMINI_API_KEY`
    - `ALUMNX_MCP_URL`
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`
-3. **Add the Knowledge Base**:
-   Paste the full 17-page Alumnx Knowledge Base text into `knowledge-base.md` at the project root.
-4. **Run the Supabase migration**:
-   Execute `supabase/migrations/001_initial_schema.sql` in your Supabase SQL Editor.
+3. **Run the Supabase migrations**:
+   Execute `supabase/migrations/001_initial_schema.sql` and `supabase/migrations/002_pgvector_kb_chunks.sql` in your Supabase SQL Editor.
+4. **Ingest the Knowledge Base**:
+   Paste the full 17-page Alumnx Knowledge Base text into `knowledge-base.md` at the project root, then run:
+   ```bash
+   node --env-file=.env.local scripts/ingest-kb.mjs
+   ```
+   (You can preview chunking without credentials using `node scripts/ingest-kb.mjs --dry-run`.)
 5. **Run locally**:
    ```bash
    npm run dev
    ```
+
+## Chunking Strategy & Why pgvector
+
+- **Chunking Strategy (`scripts/ingest-kb.mjs`)**:
+  - Splits `knowledge-base.md` by markdown headings (`#`–`####`) into complete topic chunks targeting **300–500 tokens**.
+  - Keeps markdown tables (fees, plans comparison, week-by-week curriculum, prizes) intact inside a single chunk so tabular facts are never severed.
+  - Preserves a **one-sentence overlap** between neighboring chunks of the same section.
+  - Prefixes every chunk with its full heading hierarchy (e.g. `Programs > AI FDE Accelerator > Curriculum, Week 4`) and stores `section`, `page`, and `chunk_index` metadata.
+- **Why pgvector**:
+  - Keeps vector storage inside the same Supabase Postgres instance with an HNSW cosine index (`idx_kb_chunks_embedding_hnsw`), avoiding extra infrastructure.
+  - Sending only the top 5 relevant passages (~1,500–2,000 tokens) instead of the entire 17-page document (~8,000+ tokens) cuts per-query input tokens by ~75%, lowers latency, and enables exact section source chips and threshold-based refusal (`KB_SIMILARITY_THRESHOLD = 0.55`).
+
+## Measured / Estimated Cost of One Query by Stage
+
+All model names and rates live in `src/lib/config/pricing.ts`:
+- `gemini-3.1-flash-lite`: \$0.10 / 1M input tokens, \$0.40 / 1M output tokens
+- `gemini-embedding-001` (768-d): \$0.15 / 1M input tokens
+
+Typical single KB chat turn:
+| Stage | Model | Typical Tokens (In / Out) | Estimated Cost (USD) |
+|-------|-------|---------------------------|----------------------|
+| `kb_rewrite` (short follow-ups only) | `gemini-3.1-flash-lite` | ~180 / 20 | \$0.000026 |
+| `kb_embed` | `gemini-embedding-001` | ~15 / 0 | \$0.000002 |
+| `kb_answer` (skipped if < 0.55) | `gemini-3.1-flash-lite` | ~1,800 / 80 | \$0.000212 |
+| `classify` | `gemini-3.1-flash-lite` | ~150 / 20 | \$0.000023 |
+| `sentiment` (when no human feedback) | `gemini-3.1-flash-lite` | ~300 / 20 | \$0.000038 |
+| **Total per answered turn** | | **~2,445 / 140** | **~\$0.000301** |
 
 ## How to Run the Seed Script
 
@@ -68,18 +99,15 @@ node --env-file=.env.local scripts/seed.mjs --clean
 
 ## How to Run Tests
 
-See [`TESTS.md`](./TESTS.md) for the 25 Knowledge Base / guardrail questions and 3 resume test cases (including prompt-injection testing).
+See [`TESTS.md`](./TESTS.md) for the 25 Knowledge Base / retrieval / guardrail questions and 3 resume test cases.
 
-- **Static checks (typecheck & build)**:
+- **Static checks**:
   ```bash
+  npm run lint
   npx tsc --noEmit
   npm run build
   ```
-- **Live E2E tests**: Once `.env.local` and `knowledge-base.md` are populated, run the queries and resume uploads listed in `TESTS.md` against `http://localhost:3000` (or the Vercel deployment) and record `PASS` / `FAIL`.
-
-## Design Decisions & Token Cost Tracking
-
-- **Full-document system prompt vs. vector RAG**: At ~17 pages, the Knowledge Base fits comfortably inside Gemini's context window, avoiding chunking boundary errors and keeping answers strictly grounded.
-- **Deterministic job scoring**: Job ranking is computed in TypeScript (`src/lib/jobs/scoring.ts`) rather than by an LLM, making scores reproducible and transparent while reserving Gemini for structured resume extraction and 1-line explanations.
-- **Centralized pricing table**: All model rates live in `src/lib/config/pricing.ts`. Every Gemini call logs `input_tokens`, `output_tokens`, `cost_usd`, `latency_ms`, and `stage` to `usage_events` using `usageMetadata` from the API response.
-- **Strict data separation**: Human ratings (`feedback`) and AI sentiment (`sentiment_evals`) are stored in separate tables and displayed separately on `/dashboard`.
+- **Dry-run KB chunker**:
+  ```bash
+  node scripts/ingest-kb.mjs --dry-run
+  ```
