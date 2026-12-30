@@ -248,11 +248,12 @@ export async function POST(req: NextRequest) {
     let replyText = MISSING_KB_RESPONSE;
     let answerMetrics: ModelCallMetrics | null = null;
     const chunkIds = retrieval.chunks.map((c) => c.id);
-    const sections = Array.from(
-      new Set(retrieval.chunks.map((c) => c.section))
-    );
+    const sections =
+      retrieval.passedThreshold && retrieval.chunks.length > 0
+        ? Array.from(new Set(retrieval.chunks.map((c) => c.section)))
+        : retrieval.nearMissSections;
 
-    // 3. Only call answer model if best similarity >= threshold
+    // 3. Only call answer model if best similarity >= threshold; degrade gracefully on near-miss
     if (retrieval.passedThreshold && retrieval.chunks.length > 0) {
       const reply = await generateKbChatReply(
         history,
@@ -261,6 +262,8 @@ export async function POST(req: NextRequest) {
       );
       replyText = reply.text;
       answerMetrics = reply.metrics;
+    } else if (retrieval.isNearMiss && retrieval.nearMissSections.length > 0) {
+      replyText = `${MISSING_KB_RESPONSE} I'm not certain, but the closest section(s) are: ${retrieval.nearMissSections.join(', ')}. Try rephrasing your question or reach out to support@alumnx.com.`;
     }
 
     // Save assistant message with chunkIds & bestSimilarity in metadata

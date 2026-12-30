@@ -4,7 +4,11 @@ export interface ModelPricing {
 }
 
 /**
- * Single source of truth for all model names, retrieval thresholds, and pricing.
+ * Single source of truth for all pinned model names, retrieval thresholds, and pricing.
+ * Pinned models verified live against Gemini API on 2026-12-30:
+ * - GENERATION_MODEL: gemini-3.1-flash-lite (primary for all generation/classification/sentiment)
+ * - FALLBACK_GENERATION_MODEL: gemini-3.5-flash-lite (used only if primary returns 404)
+ * - EMBEDDING_MODEL: gemini-embedding-001 (768-d Matryoshka output for pgvector HNSW)
  */
 export const GENERATION_MODEL = 'gemini-3.1-flash-lite';
 export const FALLBACK_GENERATION_MODEL = 'gemini-3.5-flash-lite';
@@ -12,7 +16,10 @@ export const EMBEDDING_MODEL = 'gemini-embedding-001';
 export const EMBEDDING_DIMENSIONS = 768;
 
 export const KB_TOP_K = 5;
+// Observed in TESTS.md: out-of-KB queries scored 0.4762-0.5401; in-KB queries scored 0.6198-0.7805.
 export const KB_SIMILARITY_THRESHOLD = 0.55;
+// Scores in [0.45, 0.55) trigger a graceful near-miss fallback instead of a hard refusal.
+export const KB_NEAR_MISS_THRESHOLD = 0.45;
 
 export const CHAT_MODEL = GENERATION_MODEL;
 export const CLASSIFIER_MODEL = GENERATION_MODEL;

@@ -54,6 +54,7 @@ A WhatsApp-style AI assistant built for **Alumnx AI Labs** (Hyderabad) for the A
    3. `supabase/migrations/003_question_text.sql`
    4. `supabase/migrations/004_rate_limits.sql` (adds the `rate_limits` table and `increment_rate_limit` atomic RPC: 20 chat/min, 3 resume/10min, 60 feedback/min per device)
    5. `supabase/migrations/005_usage_estimated_flag.sql`
+   6. `supabase/migrations/006_conversion_events.sql` (tracks `job_click` and `program_interest` outcome conversions)
 4. **Ingest the Knowledge Base**:
    Paste the full 17-page Alumnx Knowledge Base text into `knowledge-base.md` at the project root, then run:
    ```bash
@@ -126,9 +127,22 @@ See [`TESTS.md`](./TESTS.md) for the unit tests, 25 Knowledge Base / retrieval /
   node scripts/ingest-kb.mjs --dry-run
   ```
 
-## Known Limits
+## Design Decisions, Trade-offs & Limits
 
-- **Live E2E tests pending credentials & full KB**: The 25 KB questions and 3 resume tests in `TESTS.md` require `GEMINI_API_KEY`, `ALUMNX_MCP_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and the 17-page `knowledge-base.md` to be populated and ingested.
-- **Embedding token counts**: If the Gemini `embedContent` response omits `usageMetadata`, `kb_embed` tokens fall back to a `chars / 4` estimate and are flagged with `estimated: true` in `usage_events`.
-- **Rate limiter fallback**: If Supabase is unreachable during a rate-limit check, `checkRateLimit` logs a warning and allows the request so users are not locked out by a database outage.
-- **Explanation video**: The 2–3 minute walkthrough video is not yet recorded/linked.
+- **Stateless Resume Parsing (Privacy vs. Talent Pipeline)**:
+  - Raw resume files and full resume text are never stored or logged — only structured skills (`skills`, `self_reported_skills`) and a 1–2 sentence summary are saved in `resume_profiles`.
+  - **Trade-off**: This maximizes candidate privacy and minimizes PII exposure for the Talent Hunt, but prevents longitudinal tracking ("did a candidate's match score improve after completing an Alumnx cohort?") or proactive re-engagement. At production scale, we would add an **opt-in, consent-gated, encrypted candidate profile store**.
+- **Threshold (`0.55`) & Graceful Near-Miss Fallback (`0.45–0.55`)**:
+  - Live `TESTS.md` runs showed out-of-KB queries scoring `0.4762–0.5401` and in-KB queries scoring `0.6198–0.7805`, validating `KB_SIMILARITY_THRESHOLD = 0.55`.
+  - To avoid a brittle hard cliff when a legitimate query is phrased differently and scores `0.45–0.55`, the assistant surfaces the closest Knowledge Base section(s) and invites rephrasing or `support@alumnx.com` instead of a blunt refusal, while still logging `answered_from_kb: false` and tracking `nearMissRatePct` on `/dashboard`.
+- **Input Caps (`5 MB` Resume / `4,000 chars` Chat)**:
+  - **5 MB resume cap**: Keeps base64 inline PDF payloads well within Gemini API request limits and Vercel serverless memory/timeout budgets.
+  - **4,000-character message cap**: Bounds prompt-injection surface area and per-turn token cost.
+- **Pinned Models**: `gemini-3.1-flash-lite` (fallback `gemini-3.5-flash-lite`) and `gemini-embedding-001` (`768`-d) are pinned and verified live in `src/lib/config/pricing.ts`.
+- **Outcome Metrics & Automated Alerts**: `/dashboard` tracks returning devices, resumes analyzed, gap-confirmation rate, and `View Job` click conversions (`conversion_events`), and raises automated warning banners if `kb_chunks < 20`, `unansweredRatePct > 30%`, or `nearMissRatePct > 20%`.
+
+## Known Limits & P0 Submission Items
+
+- **P0 — Push to GitHub**: Run `git push origin main` so the repository matches the latest local commits.
+- **P0 — Explanation Video**: Record and link the 2–3 minute walkthrough video here before final submission.
+- **Embedding token counts**: If Gemini `embedContent` omits `usageMetadata`, `kb_embed` tokens fall back to a `chars / 4` estimate and are flagged with `estimated: true` in `usage_events`.

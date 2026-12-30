@@ -2,6 +2,7 @@ import { getSupabaseAdmin } from '@/lib/supabase/server';
 import {
   EMBEDDING_DIMENSIONS,
   EMBEDDING_MODEL,
+  KB_NEAR_MISS_THRESHOLD,
   KB_SIMILARITY_THRESHOLD,
   KB_TOP_K,
   calculateCostUsd,
@@ -122,8 +123,10 @@ export async function retrieveKbChunks(
   matchCount = KB_TOP_K
 ): Promise<{
   chunks: RetrievedChunk[];
+  nearMissSections: string[];
   bestSimilarity: number;
   passedThreshold: boolean;
+  isNearMiss: boolean;
   embedMetrics: ModelCallMetrics;
 }> {
   const { embedding, metrics: embedMetrics } = await embedText(queryText);
@@ -131,8 +134,10 @@ export async function retrieveKbChunks(
   if (embedding.length === 0) {
     return {
       chunks: [],
+      nearMissSections: [],
       bestSimilarity: 0,
       passedThreshold: false,
+      isNearMiss: false,
       embedMetrics,
     };
   }
@@ -155,14 +160,27 @@ export async function retrieveKbChunks(
       : 0;
 
   const passedThreshold = bestSimilarity >= minSimilarity;
+  const isNearMiss =
+    !passedThreshold && bestSimilarity >= KB_NEAR_MISS_THRESHOLD;
   const filteredChunks = allChunks.filter(
     (c) => Number(c.similarity ?? 0) >= minSimilarity
   );
+  const nearMissSections = isNearMiss
+    ? Array.from(
+        new Set(
+          allChunks
+            .filter((c) => Number(c.similarity ?? 0) >= KB_NEAR_MISS_THRESHOLD)
+            .map((c) => c.section)
+        )
+      ).slice(0, 3)
+    : [];
 
   return {
     chunks: passedThreshold ? filteredChunks : [],
+    nearMissSections,
     bestSimilarity,
     passedThreshold,
+    isNearMiss,
     embedMetrics,
   };
 }

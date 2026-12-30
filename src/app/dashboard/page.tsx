@@ -73,8 +73,20 @@ interface DashboardData {
     createdAt: string;
   }>;
   commonMissingSkills: Array<{ skill: string; count: number }>;
+  outcomes?: {
+    uniqueDevices: number;
+    returningDevices: number;
+    returningDeviceRatePct: number;
+    resumesAnalyzed: number;
+    gapsConfirmed: number;
+    gapConfirmationRatePct: number;
+    jobClicks: number;
+  };
+  alerts?: Array<{ level: 'warning' | 'info'; message: string }>;
   kbHealth?: {
     chunksCount: number;
+    nearMissRatePct?: number;
+    unansweredRatePct?: number;
     similarityHistogram: Array<{ range: string; count: number }>;
     nearMissQuestions: Array<{
       id: string;
@@ -400,6 +412,20 @@ export default function DashboardPage() {
           </div>
         ) : data ? (
           <>
+            {/* Automated Retrieval & Coverage Alerts */}
+            {data.alerts && data.alerts.length > 0 && (
+              <section className="space-y-2">
+                {data.alerts.map((al, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900"
+                  >
+                    Alert: {al.message}
+                  </div>
+                ))}
+              </section>
+            )}
+
             {/* KPI Cards */}
             <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
@@ -451,6 +477,51 @@ export default function DashboardPage() {
                 )}
               </div>
             </section>
+
+            {/* Outcome Funnel & Retention */}
+            {data.outcomes && (
+              <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl border border-[#e9edef] bg-white p-4 shadow-xs">
+                  <div className="text-xs text-[#667781]">Returning Devices</div>
+                  <div className="mt-1 text-xl font-bold text-[#075E54]">
+                    {data.outcomes.returningDeviceRatePct}%
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#667781]">
+                    {data.outcomes.returningDevices} of {data.outcomes.uniqueDevices} devices
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#e9edef] bg-white p-4 shadow-xs">
+                  <div className="text-xs text-[#667781]">Resumes Analyzed</div>
+                  <div className="mt-1 text-xl font-bold">
+                    {data.outcomes.resumesAnalyzed}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#667781]">
+                    Talent Hunt candidates
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#e9edef] bg-white p-4 shadow-xs">
+                  <div className="text-xs text-[#667781]">Gap Confirmation Rate</div>
+                  <div className="mt-1 text-xl font-bold text-[#008069]">
+                    {data.outcomes.gapConfirmationRatePct}%
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#667781]">
+                    {data.outcomes.gapsConfirmed} confirmed self-reported skills
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#e9edef] bg-white p-4 shadow-xs">
+                  <div className="text-xs text-[#667781]">Job Apply Clicks</div>
+                  <div className="mt-1 text-xl font-bold text-emerald-700">
+                    {data.outcomes.jobClicks}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#667781]">
+                    View Job conversions
+                  </div>
+                </div>
+              </section>
+            )}
 
             {/* Charts Row 1: Question Types + Sentiment Donut + Feedback Source Split */}
             <section className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -661,14 +732,22 @@ export default function DashboardPage() {
             {data.kbHealth && (
               <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                 <div className="rounded-xl border border-[#e9edef] bg-white p-5 shadow-xs">
-                  <div className="mb-4 flex items-center justify-between">
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold">
                       Knowledge Base Health — Similarity Histogram
                     </h2>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#e7f8ef] px-2.5 py-0.5 text-xs font-semibold text-[#075E54]">
-                      <Database className="h-3.5 w-3.5" />
-                      {data.kbHealth.chunksCount} chunks
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#e7f8ef] px-2.5 py-0.5 font-semibold text-[#075E54]">
+                        <Database className="h-3 w-3" />
+                        {data.kbHealth.chunksCount} chunks
+                      </span>
+                      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-medium text-amber-800">
+                        Near-miss: {data.kbHealth.nearMissRatePct ?? 0}%
+                      </span>
+                      <span className="rounded-full bg-red-100 px-2.5 py-0.5 font-medium text-red-800">
+                        Unanswered: {data.kbHealth.unansweredRatePct ?? 0}%
+                      </span>
+                    </div>
                   </div>
                   <div className="h-56">
                     <ResponsiveContainer width="100%" height="100%">

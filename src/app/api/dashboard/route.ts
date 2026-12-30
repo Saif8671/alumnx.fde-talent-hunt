@@ -48,11 +48,13 @@ export async function GET(req: NextRequest) {
       userMsgRes,
       kbChunksCountRes,
       assistantTextMsgsRes,
+      resumeProfilesRes,
+      conversionEventsRes,
     ] = await Promise.all([
       applyRange(
         supabase
           .from('conversations')
-          .select('id, title, is_seeded, created_at, updated_at')
+          .select('id, device_id, title, is_seeded, created_at, updated_at')
           .order('created_at', { ascending: false })
       ),
       applyRange(
@@ -106,6 +108,16 @@ export async function GET(req: NextRequest) {
           .order('created_at', { ascending: false })
           .limit(200)
       ),
+      applyRange(
+        supabase
+          .from('resume_profiles')
+          .select('id, self_reported_skills')
+      ),
+      applyRange(
+        supabase
+          .from('conversion_events')
+          .select('id, event_type')
+      ),
     ]);
 
     if (convRes.error) throw convRes.error;
@@ -125,6 +137,8 @@ export async function GET(req: NextRequest) {
     const userMsgs = userMsgRes.data ?? [];
     const kbChunksCount = kbChunksCountRes.error ? 0 : (kbChunksCountRes.count ?? 0);
     const assistantTextMsgs = assistantTextMsgsRes.data ?? [];
+    const resumeProfiles = resumeProfilesRes.error ? [] : (resumeProfilesRes.data ?? []);
+    const conversionEvents = conversionEventsRes.error ? [] : (conversionEventsRes.data ?? []);
 
     // KPI Totals
     let totalInputTokens = 0;
@@ -366,6 +380,66 @@ export async function GET(req: NextRequest) {
       ([range, count]) => ({ range, count })
     );
 
+    const scoredQueriesCount = Object.values(simBuckets).reduce((a, b) => a + b, 0);
+    const nearMissCount = simBuckets['0.45 - 0.55'];
+    const nearMissRatePct =
+      scoredQueriesCount > 0
+        ? Number(((nearMissCount / scoredQueriesCount) * 100).toFixed(1))
+        : 0;
+    const unansweredRatePct =
+      questionLogs.length > 0
+        ? Number(((unansweredLogs.length / questionLogs.length) * 100).toFixed(1))
+        : 0;
+
+    // Outcome Metrics: Returning devices + Resume -> Gap Confirmed -> Job Click funnel
+    const convsByDevice = new Map<string, number>();
+    for (const c of conversations) {
+      const dev = (c as { device_id?: string }).device_id;
+      if (!dev) continue;
+      convsByDevice.set(dev, (convsByDevice.get(dev) ?? 0) + 1);
+    }
+    const uniqueDevices = convsByDevice.size;
+    const returningDevices = Array.from(convsByDevice.values()).filter((n) => n > 1).length;
+    const returningDeviceRatePct =
+      uniqueDevices > 0
+        ? Number(((returningDevices / uniqueDevices) * 100).toFixed(1))
+        : 0;
+
+    const resumesAnalyzed = resumeProfiles.length;
+    const gapsConfirmed = resumeProfiles.filter(
+      (p) =>
+        Array.isArray(p.self_reported_skills) &&
+        p.self_reported_skills.length > 0
+    ).length;
+    const gapConfirmationRatePct =
+      resumesAnalyzed > 0
+        ? Number(((gapsConfirmed / resumesAnalyzed) * 100).toFixed(1))
+        : 0;
+    const jobClicks = conversionEvents.filter(
+      (e) => e.event_type === 'job_click'
+    ).length;
+
+    // Automated Dashboard Alerts
+    const alerts: Array<{ level: 'warning' | 'info'; message: string }> = [];
+    if (kbChunksCount < 20) {
+      alerts.push({
+        level: 'warning',
+        message: `KB coverage is thin (${kbChunksCount} chunks). Consider expanding knowledge-base.md.`,
+      });
+    }
+    if (questionLogs.length >= 5 && unansweredRatePct > 30) {
+      alerts.push({
+        level: 'warning',
+        message: `High unanswered rate (${unansweredRatePct}%). Review Unanswered Questions to expand the KB.`,
+      });
+    }
+    if (scoredQueriesCount >= 5 && nearMissRatePct > 20) {
+      alerts.push({
+        level: 'warning',
+        message: `High near-miss rate (${nearMissRatePct}% in 0.45–0.55). Consider tuning KB_SIMILARITY_THRESHOLD or adding missing topic chunks.`,
+      });
+    }
+
     const seededCount = conversations.filter((c) => Boolean(c.is_seeded)).length;
 
     return NextResponse.json({
@@ -379,6 +453,16 @@ export async function GET(req: NextRequest) {
         hasEstimatedUsage,
         seededCount,
       },
+      outcomes: {
+        uniqueDevices,
+        returningDevices,
+        returningDeviceRatePct,
+        resumesAnalyzed,
+        gapsConfirmed,
+        gapConfirmationRatePct,
+        jobClicks,
+      },
+      alerts,
       questionTypes,
       sentimentDistribution,
       feedbackSourceSplit: {
@@ -398,6 +482,8 @@ export async function GET(req: NextRequest) {
       commonMissingSkills,
       kbHealth: {
         chunksCount: kbChunksCount,
+        nearMissRatePct,
+        unansweredRatePct,
         similarityHistogram,
         nearMissQuestions,
       },

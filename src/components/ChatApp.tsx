@@ -785,6 +785,25 @@ export default function ChatApp() {
                                   href={job.url}
                                   target="_blank"
                                   rel="noopener noreferrer"
+                                  onClick={() => {
+                                    if (!activeConversationId || !deviceId) return;
+                                    void fetch('/api/events', {
+                                      method: 'POST',
+                                      headers: {
+                                        'Content-Type': 'application/json',
+                                      },
+                                      body: JSON.stringify({
+                                        deviceId,
+                                        conversationId: activeConversationId,
+                                        eventType: 'job_click',
+                                        metadata: {
+                                          jobTitle: job.title,
+                                          company: job.company,
+                                        },
+                                      }),
+                                      keepalive: true,
+                                    });
+                                  }}
                                   className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-[#008069] hover:underline"
                                 >
                                   View Job
