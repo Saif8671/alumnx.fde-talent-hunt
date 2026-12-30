@@ -7,7 +7,7 @@ export interface ModelPricing {
  * Single source of truth for all model names, retrieval thresholds, and pricing.
  */
 export const GENERATION_MODEL = 'gemini-3.1-flash-lite';
-export const FALLBACK_GENERATION_MODEL = 'gemini-2.5-flash-lite';
+export const FALLBACK_GENERATION_MODEL = 'gemini-3.5-flash-lite';
 export const EMBEDDING_MODEL = 'gemini-embedding-001';
 export const EMBEDDING_DIMENSIONS = 768;
 
@@ -28,7 +28,7 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
     inputPerMillionUsd: 0.10,
     outputPerMillionUsd: 0.40,
   },
-  'gemini-2.5-flash-lite': {
+  'gemini-3.5-flash-lite': {
     inputPerMillionUsd: 0.10,
     outputPerMillionUsd: 0.40,
   },

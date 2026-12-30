@@ -27,8 +27,31 @@ function getLastSentence(text) {
   return matches[matches.length - 1].trim();
 }
 
+function isPlainTextSubheading(line, prevLine, nextLine) {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.length > 70 || trimmed.length < 4) return false;
+  if (/[.!?,:;]$/.test(trimmed)) return false;
+  if (/^[|•\-*\d]/.test(trimmed)) return false;
+  if (/^https?:\/\//i.test(trimmed) || trimmed.includes('@')) return false;
+  if (/^(Week|Module|Day|Phase)\s+\d+/i.test(trimmed)) return true;
+  if (!nextLine || !nextLine.trim()) return false;
+  // Require a blank line or heading before it, or clear multi-word title followed by long prose
+  const words = trimmed.split(/\s+/);
+  const hasPrevBreak = !prevLine || !prevLine.trim();
+  if (
+    hasPrevBreak &&
+    words.length >= 2 &&
+    words.length <= 8 &&
+    /^[A-Z]/.test(trimmed) &&
+    nextLine.trim().length > 60
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
- * Split a markdown document into topic blocks by headings, preserving tables whole.
+ * Split a markdown or plain-text document into topic blocks by headings, preserving tables whole.
  */
 function parseSections(markdown) {
   const lines = markdown.split(/\r?\n/);
@@ -53,7 +76,8 @@ function parseSections(markdown) {
     buffer = [];
   };
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
     const pageMatch =
       line.match(/<!--\s*page:\s*(\d+)\s*-->/i) ||
       line.match(/^page\s+(\d+)\s*$/i);
@@ -74,6 +98,31 @@ function parseSections(markdown) {
         headingStack.pop();
       }
       headingStack.push({ level, title });
+      continue;
+    }
+
+    const numberedTopMatch = line.trim().match(/^(\d+)\.\s{1,4}([A-Z].{2,70})$/);
+    if (numberedTopMatch && !/[.!?]$/.test(line.trim())) {
+      flush();
+      while (
+        headingStack.length > 0 &&
+        headingStack[headingStack.length - 1].level >= 1
+      ) {
+        headingStack.pop();
+      }
+      headingStack.push({ level: 1, title: line.trim().replace(/\s+/g, ' ') });
+      continue;
+    }
+
+    if (isPlainTextSubheading(line, lines[i - 1], lines[i + 1])) {
+      flush();
+      while (
+        headingStack.length > 0 &&
+        headingStack[headingStack.length - 1].level >= 2
+      ) {
+        headingStack.pop();
+      }
+      headingStack.push({ level: 2, title: line.trim() });
       continue;
     }
 
@@ -174,14 +223,53 @@ export function chunkKnowledgeBase(markdown) {
       if (currentTokens + blockTokens > TARGET_MAX_TOKENS && currentBlocks.length > 0) {
         emitChunk();
       }
-      currentBlocks.push(block.text);
-      currentTokens += blockTokens;
+      // If a single text block exceeds TARGET_MAX_TOKENS, split by sentences
+      if (block.type === 'text' && blockTokens > TARGET_MAX_TOKENS) {
+        const sentences = block.text.match(/[^.!?]+[.!?]+(?:\s|$)/g) ?? [block.text];
+        let part = '';
+        for (const s of sentences) {
+          if (estimateTokens(part + s) > TARGET_MAX_TOKENS && part.trim()) {
+            currentBlocks.push(part.trim());
+            emitChunk();
+            part = s;
+          } else {
+            part += s;
+          }
+        }
+        if (part.trim()) {
+          currentBlocks.push(part.trim());
+          currentTokens += estimateTokens(part);
+        }
+      } else {
+        currentBlocks.push(block.text);
+        currentTokens += blockTokens;
+      }
     }
 
     emitChunk();
   }
 
-  return chunks;
+  // Merge tiny trailing chunks (< 120 tokens) into previous chunk if same top-level section
+  const merged = [];
+  for (const ch of chunks) {
+    const prev = merged[merged.length - 1];
+    const sameTop =
+      prev &&
+      prev.section.split(' > ')[0] === ch.section.split(' > ')[0];
+    if (
+      prev &&
+      sameTop &&
+      ch.estimatedTokens < 120 &&
+      prev.estimatedTokens + ch.estimatedTokens <= TARGET_MAX_TOKENS + 80
+    ) {
+      prev.content = `${prev.content}\n\n${ch.content}`;
+      prev.estimatedTokens = estimateTokens(prev.content);
+    } else {
+      merged.push(ch);
+    }
+  }
+
+  return merged.map((c, idx) => ({ ...c, chunk_index: idx }));
 }
 
 async function main() {
