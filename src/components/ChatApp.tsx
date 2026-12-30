@@ -726,6 +726,7 @@ export default function ChatApp() {
                 const sources = Array.isArray(msg.metadata?.sections)
                   ? (msg.metadata.sections as string[])
                   : [];
+                const isNearMiss = msg.metadata?.isNearMiss === true;
                 const isLatestMessage = idx === messages.length - 1;
 
                 return (
@@ -746,6 +747,12 @@ export default function ChatApp() {
                         <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-[#075E54]">
                           <FileText className="h-4 w-4" />
                           <span>Resume Uploaded</span>
+                        </div>
+                      )}
+
+                      {!isUser && isNearMiss && (
+                        <div className="mb-1.5 inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Uncertain match (near-miss)
                         </div>
                       )}
 
@@ -848,7 +855,7 @@ export default function ChatApp() {
                         {sources.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1">
                             <span className="text-[10px] font-medium text-[#667781]">
-                              Sources:
+                              {isNearMiss ? 'Closest section:' : 'Sources:'}
                             </span>
                             {sources.map((sec) => (
                               <span

@@ -82,6 +82,9 @@ export async function generateContentWithFallback(params: {
       msg.toLowerCase().includes('not supported')
     ) {
       const fallbackModel = await resolveFlashLiteModel(ai);
+      console.warn(
+        `[Gemini] Fallback model used: ${fallbackModel} (primary ${primaryModel} failed: ${msg.slice(0, 120)})`
+      );
       const retryStart = Date.now();
       const response = await ai.models.generateContent({
         model: fallbackModel,

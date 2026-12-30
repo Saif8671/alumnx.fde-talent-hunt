@@ -278,6 +278,7 @@ export async function POST(req: NextRequest) {
           chunkIds,
           sections,
           bestSimilarity: retrieval.bestSimilarity,
+          isNearMiss: retrieval.isNearMiss,
         },
       })
       .select('id, role, content, kind, metadata, created_at')
