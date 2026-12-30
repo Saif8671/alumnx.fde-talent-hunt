@@ -113,6 +113,7 @@ export interface ModelCallMetrics {
   outputTokens: number;
   costUsd: number;
   latencyMs: number;
+  estimated?: boolean;
 }
 
 export interface ChatReplyResult {

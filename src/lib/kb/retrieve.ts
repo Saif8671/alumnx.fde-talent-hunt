@@ -89,7 +89,19 @@ export async function embedText(text: string): Promise<{
 
   const latencyMs = Date.now() - startedAt;
   const embedding = res.embeddings?.[0]?.values ?? [];
-  const inputTokens = Math.max(1, Math.ceil(text.length / 4));
+  const apiTokenCount =
+    (res as { usageMetadata?: { promptTokenCount?: number; totalTokenCount?: number } })
+      .usageMetadata?.promptTokenCount ??
+    (res as { usageMetadata?: { promptTokenCount?: number; totalTokenCount?: number } })
+      .usageMetadata?.totalTokenCount ??
+    (res.embeddings?.[0] as { statistics?: { tokenCount?: number } } | undefined)
+      ?.statistics?.tokenCount;
+
+  const hasApiCount =
+    typeof apiTokenCount === 'number' && Number.isFinite(apiTokenCount) && apiTokenCount > 0;
+  const inputTokens = hasApiCount
+    ? apiTokenCount
+    : Math.max(1, Math.ceil(text.length / 4));
 
   return {
     embedding,
@@ -99,6 +111,7 @@ export async function embedText(text: string): Promise<{
       outputTokens: 0,
       costUsd: calculateCostUsd(EMBEDDING_MODEL, inputTokens, 0),
       latencyMs,
+      estimated: !hasApiCount,
     },
   };
 }

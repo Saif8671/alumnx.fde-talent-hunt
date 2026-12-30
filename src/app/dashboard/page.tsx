@@ -37,6 +37,7 @@ interface DashboardData {
     totalInputTokens: number;
     totalOutputTokens: number;
     estimatedCostUsd: number;
+    hasEstimatedUsage?: boolean;
   };
   questionTypes: Array<{ category: string; count: number }>;
   sentimentDistribution: Array<{ name: string; value: number; key: string }>;
@@ -367,6 +368,11 @@ export default function DashboardPage() {
                 <div className="mt-2 text-2xl font-bold">
                   {formatUsd(data.kpis.estimatedCostUsd)}
                 </div>
+                {data.kpis.hasEstimatedUsage && (
+                  <div className="mt-1 text-[11px] text-[#667781]">
+                    * Includes estimated embedding tokens
+                  </div>
+                )}
               </div>
             </section>
 

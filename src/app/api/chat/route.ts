@@ -269,6 +269,7 @@ export async function POST(req: NextRequest) {
       output_tokens: 0,
       cost_usd: retrieval.embedMetrics.costUsd,
       latency_ms: retrieval.embedMetrics.latencyMs,
+      estimated: Boolean(retrieval.embedMetrics.estimated),
     });
     if (answerMetrics) {
       usageInserts.push({

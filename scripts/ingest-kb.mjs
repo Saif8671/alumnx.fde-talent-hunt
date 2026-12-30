@@ -236,6 +236,9 @@ async function main() {
     .neq('chunk_index', -1);
   if (delErr) throw delErr;
 
+  let totalTokens = 0;
+  let estimatedCount = 0;
+
   for (const chunk of chunks) {
     const embRes = await ai.models.embedContent({
       model: EMBEDDING_MODEL,
@@ -250,6 +253,17 @@ async function main() {
       );
     }
 
+    const apiTokens =
+      embRes.usageMetadata?.promptTokenCount ??
+      embRes.usageMetadata?.totalTokenCount ??
+      embRes.embeddings?.[0]?.statistics?.tokenCount;
+    if (typeof apiTokens === 'number' && apiTokens > 0) {
+      totalTokens += apiTokens;
+    } else {
+      totalTokens += estimateTokens(chunk.content);
+      estimatedCount += 1;
+    }
+
     const { error: insErr } = await supabase.from('kb_chunks').insert({
       section: chunk.section,
       page: chunk.page,
@@ -260,7 +274,9 @@ async function main() {
     if (insErr) throw insErr;
   }
 
-  console.log(`Ingested ${chunks.length} chunks into Supabase kb_chunks.`);
+  console.log(
+    `Ingested ${chunks.length} chunks into Supabase kb_chunks (~${totalTokens} tokens${estimatedCount > 0 ? `, ${estimatedCount} estimated` : ''}).`
+  );
 }
 
 main().catch((err) => {

@@ -56,7 +56,7 @@ export async function GET(req: NextRequest) {
         supabase
           .from('usage_events')
           .select(
-            'conversation_id, stage, model, input_tokens, output_tokens, cost_usd, created_at'
+            'conversation_id, stage, model, input_tokens, output_tokens, cost_usd, estimated, created_at'
           )
       ),
       applyRange(
@@ -113,6 +113,7 @@ export async function GET(req: NextRequest) {
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
     let estimatedCostUsd = 0;
+    let hasEstimatedUsage = false;
 
     const dailyMap = new Map<
       string,
@@ -131,6 +132,7 @@ export async function GET(req: NextRequest) {
       const inp = ev.input_tokens ?? 0;
       const out = ev.output_tokens ?? 0;
       const cost = Number(ev.cost_usd ?? 0);
+      if (ev.estimated) hasEstimatedUsage = true;
 
       totalInputTokens += inp;
       totalOutputTokens += out;
@@ -307,6 +309,7 @@ export async function GET(req: NextRequest) {
         totalInputTokens,
         totalOutputTokens,
         estimatedCostUsd: Number(estimatedCostUsd.toFixed(6)),
+        hasEstimatedUsage,
       },
       questionTypes,
       sentimentDistribution,
