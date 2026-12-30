@@ -1,10 +1,22 @@
 # Alumnx AI Assistant — Test Suite (`TESTS.md`)
 
 Status legend:
-- `PENDING_ENV`: Requires `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ALUMNX_MCP_URL`, migrations `001` + `002`, and `knowledge-base.md` ingested into `kb_chunks`.
-- `PASS` / `FAIL`: Recorded after live execution.
+- `PASS` / `FAIL`: Recorded after execution.
+- `PENDING_ENV`: Requires `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ALUMNX_MCP_URL`, migrations `001`–`005`, and `knowledge-base.md` ingested into `kb_chunks`.
 
 Similarity threshold in `src/lib/config/pricing.ts`: `KB_SIMILARITY_THRESHOLD = 0.55` (tune based on the best similarity scores recorded below).
+
+---
+
+## Automated Unit & Static Tests (Executed)
+
+| Test | Command | Result |
+|---|---|---|
+| Gap-skill free-text reply matcher (26 phrases, incl. `"Yes, how much does the course cost?"`) | `node --test tests/gap-reply.test.mjs` | **PASS** (1/1 suite, 26/26 assertions) |
+| KB chunker dry-run | `node scripts/ingest-kb.mjs --dry-run` | **PASS** |
+| ESLint | `npm run lint` | **PASS** (0 errors, 0 warnings) |
+| TypeScript typecheck | `npx tsc --noEmit` | **PASS** (0 errors) |
+| Production build | `npm run build` | **PASS** |
 
 ---
 

@@ -46,8 +46,14 @@ A WhatsApp-style AI assistant built for **Alumnx AI Labs** (Hyderabad) for the A
    - `ALUMNX_MCP_URL`
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`
-3. **Run the Supabase migrations**:
-   Execute `supabase/migrations/001_initial_schema.sql` and `supabase/migrations/002_pgvector_kb_chunks.sql` in your Supabase SQL Editor.
+   - `DASHBOARD_ADMIN_KEY` *(optional)* — if set, `/api/dashboard` requires it in the `x-admin-key` header and `/dashboard` prompts for a passcode (stored in `sessionStorage`). If unset, the dashboard stays open so judges can inspect it without a login.
+3. **Run the Supabase migrations in order**:
+   Execute these files in your Supabase SQL Editor:
+   1. `supabase/migrations/001_initial_schema.sql`
+   2. `supabase/migrations/002_pgvector_kb_chunks.sql`
+   3. `supabase/migrations/003_question_text.sql`
+   4. `supabase/migrations/004_rate_limits.sql` (adds the `rate_limits` table and `increment_rate_limit` atomic RPC: 20 chat/min, 3 resume/10min, 60 feedback/min per device)
+   5. `supabase/migrations/005_usage_estimated_flag.sql`
 4. **Ingest the Knowledge Base**:
    Paste the full 17-page Alumnx Knowledge Base text into `knowledge-base.md` at the project root, then run:
    ```bash
@@ -97,10 +103,18 @@ To remove all seeded rows:
 node --env-file=.env.local scripts/seed.mjs --clean
 ```
 
+## Health Check Endpoint
+
+- **`GET /api/health`**: Returns JSON with environment variable presence (`true`/`false` only, never values), Supabase connectivity, `kb_chunks` row count, embedding & generation model checks (skipped cleanly if `GEMINI_API_KEY` is unset), and app version. Results are cached for 30 seconds.
+
 ## How to Run Tests
 
-See [`TESTS.md`](./TESTS.md) for the 25 Knowledge Base / retrieval / guardrail questions and 3 resume test cases.
+See [`TESTS.md`](./TESTS.md) for the unit tests, 25 Knowledge Base / retrieval / guardrail questions, and 3 resume test cases.
 
+- **Unit tests (gap-skill reply matcher)**:
+  ```bash
+  node --test tests/gap-reply.test.mjs
+  ```
 - **Static checks**:
   ```bash
   npm run lint
@@ -111,3 +125,10 @@ See [`TESTS.md`](./TESTS.md) for the 25 Knowledge Base / retrieval / guardrail q
   ```bash
   node scripts/ingest-kb.mjs --dry-run
   ```
+
+## Known Limits
+
+- **Live E2E tests pending credentials & full KB**: The 25 KB questions and 3 resume tests in `TESTS.md` require `GEMINI_API_KEY`, `ALUMNX_MCP_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and the 17-page `knowledge-base.md` to be populated and ingested.
+- **Embedding token counts**: If the Gemini `embedContent` response omits `usageMetadata`, `kb_embed` tokens fall back to a `chars / 4` estimate and are flagged with `estimated: true` in `usage_events`.
+- **Rate limiter fallback**: If Supabase is unreachable during a rate-limit check, `checkRateLimit` logs a warning and allows the request so users are not locked out by a database outage.
+- **Explanation video**: The 2–3 minute walkthrough video is not yet recorded/linked.
