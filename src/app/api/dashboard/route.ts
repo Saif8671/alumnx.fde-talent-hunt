@@ -46,6 +46,8 @@ export async function GET(req: NextRequest) {
       sentimentRes,
       jobsMsgRes,
       userMsgRes,
+      kbChunksCountRes,
+      assistantTextMsgsRes,
     ] = await Promise.all([
       applyRange(
         supabase
@@ -92,6 +94,18 @@ export async function GET(req: NextRequest) {
           .eq('role', 'user')
           .order('created_at', { ascending: true })
       ),
+      supabase
+        .from('kb_chunks')
+        .select('id', { count: 'exact', head: true }),
+      applyRange(
+        supabase
+          .from('messages')
+          .select('id, conversation_id, metadata, created_at')
+          .eq('role', 'assistant')
+          .eq('kind', 'text')
+          .order('created_at', { ascending: false })
+          .limit(200)
+      ),
     ]);
 
     if (convRes.error) throw convRes.error;
@@ -109,6 +123,8 @@ export async function GET(req: NextRequest) {
     const sentimentEvals = sentimentRes.data ?? [];
     const jobsMsgs = jobsMsgRes.data ?? [];
     const userMsgs = userMsgRes.data ?? [];
+    const kbChunksCount = kbChunksCountRes.error ? 0 : (kbChunksCountRes.count ?? 0);
+    const assistantTextMsgs = assistantTextMsgsRes.data ?? [];
 
     // KPI Totals
     let totalInputTokens = 0;
@@ -302,6 +318,54 @@ export async function GET(req: NextRequest) {
       .sort((a, b) => b.count - a.count)
       .slice(0, 10);
 
+    // KB Health: similarity histogram & near-miss questions (0.45 - 0.55)
+    const simBuckets: Record<string, number> = {
+      '< 0.45': 0,
+      '0.45 - 0.55': 0,
+      '0.55 - 0.70': 0,
+      '0.70 - 0.85': 0,
+      '0.85+': 0,
+    };
+    const nearMissQuestions: Array<{
+      id: string;
+      sampleQuestion: string;
+      similarity: number;
+      createdAt: string;
+    }> = [];
+
+    for (const am of assistantTextMsgs) {
+      const sim = (am.metadata as { bestSimilarity?: unknown } | null)
+        ?.bestSimilarity;
+      if (typeof sim !== 'number' || !Number.isFinite(sim)) continue;
+
+      if (sim < 0.45) simBuckets['< 0.45'] += 1;
+      else if (sim < 0.55) simBuckets['0.45 - 0.55'] += 1;
+      else if (sim < 0.7) simBuckets['0.55 - 0.70'] += 1;
+      else if (sim < 0.85) simBuckets['0.70 - 0.85'] += 1;
+      else simBuckets['0.85+'] += 1;
+
+      if (sim >= 0.45 && sim < 0.55 && nearMissQuestions.length < 10) {
+        const convUserMsgs = userMsgsByConv.get(am.conversation_id) ?? [];
+        const preceding = [...convUserMsgs]
+          .reverse()
+          .find((m) => m.created_at <= am.created_at);
+        const qText =
+          preceding?.content ??
+          firstQuestionByConv.get(am.conversation_id) ??
+          'Question not captured';
+        nearMissQuestions.push({
+          id: am.id,
+          sampleQuestion: sanitizeQuestionText(qText, 200),
+          similarity: Number(sim.toFixed(3)),
+          createdAt: am.created_at,
+        });
+      }
+    }
+
+    const similarityHistogram = Object.entries(simBuckets).map(
+      ([range, count]) => ({ range, count })
+    );
+
     const seededCount = conversations.filter((c) => Boolean(c.is_seeded)).length;
 
     return NextResponse.json({
@@ -332,6 +396,11 @@ export async function GET(req: NextRequest) {
       recentConversations,
       unansweredQuestions,
       commonMissingSkills,
+      kbHealth: {
+        chunksCount: kbChunksCount,
+        similarityHistogram,
+        nearMissQuestions,
+      },
     });
   } catch (err) {
     const message =

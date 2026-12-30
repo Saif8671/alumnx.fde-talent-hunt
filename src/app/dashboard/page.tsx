@@ -8,6 +8,8 @@ import {
   Calendar,
   Coins,
   Cpu,
+  Database,
+  Download,
   MessageSquare,
   RefreshCw,
   UserCheck,
@@ -71,6 +73,16 @@ interface DashboardData {
     createdAt: string;
   }>;
   commonMissingSkills: Array<{ skill: string; count: number }>;
+  kbHealth?: {
+    chunksCount: number;
+    similarityHistogram: Array<{ range: string; count: number }>;
+    nearMissQuestions: Array<{
+      id: string;
+      sampleQuestion: string;
+      similarity: number;
+      createdAt: string;
+    }>;
+  };
 }
 
 interface ConversationDetail {
@@ -106,6 +118,41 @@ function formatUsd(val: number): string {
   if (val <= 0) return '$0.0000';
   if (val < 0.01) return `$${val.toFixed(6)}`;
   return `$${val.toFixed(4)}`;
+}
+
+function escapeCsvCell(val: string | number): string {
+  const s = String(val).replace(/"/g, '""');
+  return `"${s}"`;
+}
+
+function downloadInsightsCsv(data: DashboardData) {
+  const rows: string[] = [
+    ['Section', 'Item', 'Category / Count', 'Date'].map(escapeCsvCell).join(','),
+  ];
+
+  for (const uq of data.unansweredQuestions) {
+    rows.push(
+      ['Unanswered Question', uq.sampleQuestion, uq.category, uq.createdAt]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+
+  for (const ms of data.commonMissingSkills) {
+    rows.push(
+      ['Common Missing Skill', ms.skill, ms.count, '']
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+
+  const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `alumnx-insights-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 const ADMIN_KEY_STORAGE = 'alumnx_dashboard_admin_key';
@@ -300,6 +347,17 @@ export default function DashboardPage() {
             <RefreshCw className="h-3.5 w-3.5" />
             Refresh
           </button>
+          {data && (
+            <button
+              type="button"
+              onClick={() => downloadInsightsCsv(data)}
+              className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-3 py-1.5 font-medium text-white hover:bg-white/25"
+              title="Export unanswered questions and common missing skills as CSV"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
+            </button>
+          )}
         </div>
       </header>
 
@@ -598,6 +656,66 @@ export default function DashboardPage() {
                 )}
               </div>
             </section>
+
+            {/* Knowledge Base Health Panel */}
+            {data.kbHealth && (
+              <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <div className="rounded-xl border border-[#e9edef] bg-white p-5 shadow-xs">
+                  <div className="mb-4 flex items-center justify-between">
+                    <h2 className="text-sm font-semibold">
+                      Knowledge Base Health — Similarity Histogram
+                    </h2>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#e7f8ef] px-2.5 py-0.5 text-xs font-semibold text-[#075E54]">
+                      <Database className="h-3.5 w-3.5" />
+                      {data.kbHealth.chunksCount} chunks
+                    </span>
+                  </div>
+                  <div className="h-56">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={data.kbHealth.similarityHistogram}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="range" tick={{ fontSize: 11 }} />
+                        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                        <Tooltip />
+                        <Bar
+                          dataKey="count"
+                          name="Queries"
+                          fill="#008069"
+                          radius={[4, 4, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#e9edef] bg-white p-5 shadow-xs">
+                  <h2 className="mb-3 text-sm font-semibold">
+                    Near-Miss Questions (Similarity 0.45 – 0.55)
+                  </h2>
+                  {data.kbHealth.nearMissQuestions.length === 0 ? (
+                    <p className="py-10 text-center text-xs text-[#667781]">
+                      No near-miss questions in this range yet.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-[#f0f2f5] text-xs">
+                      {data.kbHealth.nearMissQuestions.map((nm) => (
+                        <li
+                          key={nm.id}
+                          className="flex items-center justify-between gap-3 py-2.5"
+                        >
+                          <span className="line-clamp-1 font-medium text-[#111b21]">
+                            {nm.sampleQuestion}
+                          </span>
+                          <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-800">
+                            {nm.similarity}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </section>
+            )}
 
             {/* Extra Panels: Unanswered Questions + Common Missing Skills */}
             <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
