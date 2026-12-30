@@ -285,6 +285,9 @@ export default function ChatApp() {
         data.assistantMessage,
       ]);
 
+      if (data.resumeProfile) {
+        setResumeProfile(data.resumeProfile);
+      }
       if (data.messageUsage && data.assistantMessage?.id) {
         setUsageByMessage((prev) => ({
           ...prev,
@@ -344,6 +347,9 @@ export default function ChatApp() {
       if (data.resumeProfile) {
         setResumeProfile(data.resumeProfile);
       }
+      if (data.resumeProfile) {
+        setResumeProfile(data.resumeProfile);
+      }
       if (data.messageUsage && data.assistantMessage?.id) {
         setUsageByMessage((prev) => ({
           ...prev,
@@ -381,6 +387,9 @@ export default function ChatApp() {
         throw new Error(data.error || 'Could not update skill.');
       }
       setMessages((prev) => [...prev, data.userMessage, data.assistantMessage]);
+      if (data.resumeProfile) {
+        setResumeProfile(data.resumeProfile);
+      }
       if (data.resumeProfile) {
         setResumeProfile(data.resumeProfile);
       }

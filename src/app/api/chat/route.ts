@@ -23,6 +23,8 @@ import {
   isValidUuid,
   MAX_MESSAGE_LENGTH,
 } from '@/lib/rate-limit';
+import { matchGapSkillReply } from '@/lib/resume/gap-reply';
+import { processSkillConfirmation } from '@/lib/resume/confirm-skill';
 
 export async function POST(req: NextRequest) {
   try {
@@ -113,15 +115,48 @@ export async function POST(req: NextRequest) {
       conversationId = created.id;
     }
 
+    const activeConversationId = conversationId as string;
+
     // Load recent conversation history before saving the new message
     const { data: recentMessages, error: histErr } = await supabase
       .from('messages')
-      .select('role, content')
+      .select('role, content, kind, metadata')
       .eq('conversation_id', conversationId)
       .order('created_at', { ascending: false })
       .limit(20);
 
     if (histErr) throw histErr;
+
+    const latestMsg = recentMessages?.[0];
+    const pendingGapSkill =
+      latestMsg?.role === 'assistant' &&
+      latestMsg?.kind === 'jobs' &&
+      typeof (latestMsg?.metadata as Record<string, unknown> | undefined)
+        ?.gapSkill === 'string'
+        ? String(
+            (latestMsg.metadata as Record<string, unknown>).gapSkill
+          ).trim()
+        : null;
+
+    if (pendingGapSkill) {
+      const gapMatch = matchGapSkillReply(rawMessage);
+      if (gapMatch !== null) {
+        const result = await processSkillConfirmation({
+          deviceId: body.deviceId,
+          conversationId: activeConversationId,
+          skill: pendingGapSkill,
+          confirmed: gapMatch === 'yes',
+          userTextOverride: rawMessage,
+        });
+        if ('error' in result) {
+          return NextResponse.json(
+            { error: result.error },
+            { status: result.status }
+          );
+        }
+        return NextResponse.json(result.data);
+      }
+    }
 
     const history: ChatHistoryItem[] = (recentMessages ?? [])
       .reverse()
