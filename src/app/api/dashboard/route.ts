@@ -1,0 +1,305 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getSupabaseAdmin } from '@/lib/supabase/server';
+
+export async function GET(req: NextRequest) {
+  try {
+    const fromParam = req.nextUrl.searchParams.get('from');
+    const toParam = req.nextUrl.searchParams.get('to');
+
+    const fromIso = fromParam
+      ? new Date(`${fromParam}T00:00:00.000Z`).toISOString()
+      : null;
+    const toIso = toParam
+      ? new Date(`${toParam}T23:59:59.999Z`).toISOString()
+      : null;
+
+    const supabase = getSupabaseAdmin();
+
+    const applyRange = <
+      T extends {
+        gte: (column: string, value: string) => T;
+        lte: (column: string, value: string) => T;
+      },
+    >(
+      query: T
+    ): T => {
+      let q = query;
+      if (fromIso) q = q.gte('created_at', fromIso);
+      if (toIso) q = q.lte('created_at', toIso);
+      return q;
+    };
+
+    const [
+      convRes,
+      usageRes,
+      qLogsRes,
+      feedbackRes,
+      sentimentRes,
+      jobsMsgRes,
+      userMsgRes,
+    ] = await Promise.all([
+      applyRange(
+        supabase
+          .from('conversations')
+          .select('id, title, created_at, updated_at')
+          .order('created_at', { ascending: false })
+      ),
+      applyRange(
+        supabase
+          .from('usage_events')
+          .select(
+            'conversation_id, stage, model, input_tokens, output_tokens, cost_usd, created_at'
+          )
+      ),
+      applyRange(
+        supabase
+          .from('question_logs')
+          .select('id, message_id, conversation_id, category, answered_from_kb, created_at')
+          .order('created_at', { ascending: false })
+      ),
+      applyRange(
+        supabase
+          .from('feedback')
+          .select('conversation_id, message_id, rating, created_at')
+      ),
+      applyRange(
+        supabase
+          .from('sentiment_evals')
+          .select('conversation_id, sentiment, confidence, created_at')
+          .order('created_at', { ascending: false })
+      ),
+      applyRange(
+        supabase
+          .from('messages')
+          .select('conversation_id, metadata')
+          .eq('kind', 'jobs')
+      ),
+      applyRange(
+        supabase
+          .from('messages')
+          .select('id, conversation_id, content, created_at')
+          .eq('role', 'user')
+          .order('created_at', { ascending: true })
+      ),
+    ]);
+
+    if (convRes.error) throw convRes.error;
+    if (usageRes.error) throw usageRes.error;
+    if (qLogsRes.error) throw qLogsRes.error;
+    if (feedbackRes.error) throw feedbackRes.error;
+    if (sentimentRes.error) throw sentimentRes.error;
+    if (jobsMsgRes.error) throw jobsMsgRes.error;
+    if (userMsgRes.error) throw userMsgRes.error;
+
+    const conversations = convRes.data ?? [];
+    const usageEvents = usageRes.data ?? [];
+    const questionLogs = qLogsRes.data ?? [];
+    const feedbacks = feedbackRes.data ?? [];
+    const sentimentEvals = sentimentRes.data ?? [];
+    const jobsMsgs = jobsMsgRes.data ?? [];
+    const userMsgs = userMsgRes.data ?? [];
+
+    // KPI Totals
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    let estimatedCostUsd = 0;
+
+    const dailyMap = new Map<
+      string,
+      { date: string; tokens: number; costUsd: number }
+    >();
+    const stageMap = new Map<
+      string,
+      { stage: string; tokens: number; costUsd: number }
+    >();
+    const usageByConv = new Map<
+      string,
+      { inputTokens: number; outputTokens: number; costUsd: number }
+    >();
+
+    for (const ev of usageEvents) {
+      const inp = ev.input_tokens ?? 0;
+      const out = ev.output_tokens ?? 0;
+      const cost = Number(ev.cost_usd ?? 0);
+
+      totalInputTokens += inp;
+      totalOutputTokens += out;
+      estimatedCostUsd += cost;
+
+      const day = String(ev.created_at).slice(0, 10);
+      const dayEntry = dailyMap.get(day) ?? { date: day, tokens: 0, costUsd: 0 };
+      dayEntry.tokens += inp + out;
+      dayEntry.costUsd = Number((dayEntry.costUsd + cost).toFixed(6));
+      dailyMap.set(day, dayEntry);
+
+      const stageKey = ev.stage || 'other';
+      const stageEntry = stageMap.get(stageKey) ?? {
+        stage: stageKey,
+        tokens: 0,
+        costUsd: 0,
+      };
+      stageEntry.tokens += inp + out;
+      stageEntry.costUsd = Number((stageEntry.costUsd + cost).toFixed(6));
+      stageMap.set(stageKey, stageEntry);
+
+      const convEntry = usageByConv.get(ev.conversation_id) ?? {
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+      };
+      convEntry.inputTokens += inp;
+      convEntry.outputTokens += out;
+      convEntry.costUsd = Number((convEntry.costUsd + cost).toFixed(6));
+      usageByConv.set(ev.conversation_id, convEntry);
+    }
+
+    // Question types
+    const categoryCounts = new Map<string, number>();
+    for (const q of questionLogs) {
+      categoryCounts.set(q.category, (categoryCounts.get(q.category) ?? 0) + 1);
+    }
+    const questionTypes = Array.from(categoryCounts.entries()).map(
+      ([category, count]) => ({ category, count })
+    );
+
+    // Human Feedback vs AI Sentiment (kept strictly separate!)
+    const humanCounts = { happy: 0, neutral: 0, not_happy: 0 };
+    const humanLatestByConv = new Map<string, string>();
+    for (const fb of feedbacks) {
+      if (fb.rating in humanCounts) {
+        humanCounts[fb.rating as keyof typeof humanCounts] += 1;
+      }
+      humanLatestByConv.set(fb.conversation_id, fb.rating);
+    }
+
+    const aiCounts = { happy: 0, neutral: 0, not_happy: 0 };
+    const aiLatestByConv = new Map<string, { sentiment: string; confidence: number }>();
+    for (const se of sentimentEvals) {
+      if (se.sentiment in aiCounts) {
+        aiCounts[se.sentiment as keyof typeof aiCounts] += 1;
+      }
+      if (!aiLatestByConv.has(se.conversation_id)) {
+        aiLatestByConv.set(se.conversation_id, {
+          sentiment: se.sentiment,
+          confidence: Number(se.confidence ?? 0),
+        });
+      }
+    }
+
+    const sentimentDistribution = [
+      {
+        name: 'Happy',
+        value: humanCounts.happy + aiCounts.happy,
+        key: 'happy',
+      },
+      {
+        name: 'Neutral',
+        value: humanCounts.neutral + aiCounts.neutral,
+        key: 'neutral',
+      },
+      {
+        name: 'Not happy',
+        value: humanCounts.not_happy + aiCounts.not_happy,
+        key: 'not_happy',
+      },
+    ];
+
+    // First user message per conversation
+    const firstQuestionByConv = new Map<string, string>();
+    for (const um of userMsgs) {
+      if (!firstQuestionByConv.has(um.conversation_id)) {
+        firstQuestionByConv.set(um.conversation_id, um.content);
+      }
+    }
+
+    // Recent conversations table
+    const recentConversations = conversations.slice(0, 20).map((c) => {
+      const human = humanLatestByConv.get(c.id);
+      const ai = aiLatestByConv.get(c.id);
+      const usage = usageByConv.get(c.id) ?? {
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+      };
+      return {
+        id: c.id,
+        title: c.title,
+        sampleQuestion: firstQuestionByConv.get(c.id) ?? c.title,
+        humanFeedback: human ?? null,
+        aiSentiment: ai?.sentiment ?? null,
+        aiConfidence: ai?.confidence ?? null,
+        sentimentSource: human
+          ? 'Human Provided'
+          : ai
+            ? 'AI Evaluated'
+            : 'None',
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        costUsd: usage.costUsd,
+        createdAt: c.created_at,
+      };
+    });
+
+    // Unanswered questions (answered_from_kb = false)
+    const unansweredLogs = questionLogs.filter((q) => !q.answered_from_kb);
+    const unansweredQuestions = unansweredLogs.slice(0, 15).map((q) => ({
+      id: q.id,
+      conversationId: q.conversation_id,
+      category: q.category,
+      sampleQuestion:
+        firstQuestionByConv.get(q.conversation_id) ?? 'Question not captured',
+      createdAt: q.created_at,
+    }));
+
+    // Common missing skills from resumes
+    const missingSkillCounts = new Map<string, number>();
+    for (const jm of jobsMsgs) {
+      const jobs = (jm.metadata as { jobs?: Array<{ missingSkills?: string[] }> })
+        ?.jobs;
+      if (!Array.isArray(jobs)) continue;
+      for (const job of jobs.slice(0, 3)) {
+        for (const sk of job.missingSkills ?? []) {
+          const norm = sk.trim();
+          if (!norm) continue;
+          missingSkillCounts.set(norm, (missingSkillCounts.get(norm) ?? 0) + 1);
+        }
+      }
+    }
+    const commonMissingSkills = Array.from(missingSkillCounts.entries())
+      .map(([skill, count]) => ({ skill, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
+
+    return NextResponse.json({
+      kpis: {
+        totalConversations: conversations.length,
+        totalQueries: questionLogs.length,
+        totalTokens: totalInputTokens + totalOutputTokens,
+        totalInputTokens,
+        totalOutputTokens,
+        estimatedCostUsd: Number(estimatedCostUsd.toFixed(6)),
+      },
+      questionTypes,
+      sentimentDistribution,
+      feedbackSourceSplit: {
+        humanProvidedCount: feedbacks.length,
+        aiEvaluatedCount: sentimentEvals.length,
+        humanCounts,
+        aiCounts,
+      },
+      dailyTrend: Array.from(dailyMap.values()).sort((a, b) =>
+        a.date.localeCompare(b.date)
+      ),
+      costByStage: Array.from(stageMap.values()).sort(
+        (a, b) => b.costUsd - a.costUsd
+      ),
+      recentConversations,
+      unansweredQuestions,
+      commonMissingSkills,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Failed to load dashboard metrics.';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

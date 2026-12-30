@@ -1,0 +1,742 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  ArrowLeft,
+  Bot,
+  Calendar,
+  Coins,
+  Cpu,
+  MessageSquare,
+  RefreshCw,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+
+interface DashboardData {
+  kpis: {
+    totalConversations: number;
+    totalQueries: number;
+    totalTokens: number;
+    totalInputTokens: number;
+    totalOutputTokens: number;
+    estimatedCostUsd: number;
+  };
+  questionTypes: Array<{ category: string; count: number }>;
+  sentimentDistribution: Array<{ name: string; value: number; key: string }>;
+  feedbackSourceSplit: {
+    humanProvidedCount: number;
+    aiEvaluatedCount: number;
+    humanCounts: { happy: number; neutral: number; not_happy: number };
+    aiCounts: { happy: number; neutral: number; not_happy: number };
+  };
+  dailyTrend: Array<{ date: string; tokens: number; costUsd: number }>;
+  costByStage: Array<{ stage: string; tokens: number; costUsd: number }>;
+  recentConversations: Array<{
+    id: string;
+    title: string;
+    sampleQuestion: string;
+    humanFeedback: string | null;
+    aiSentiment: string | null;
+    aiConfidence: number | null;
+    sentimentSource: string;
+    inputTokens: number;
+    outputTokens: number;
+    costUsd: number;
+    createdAt: string;
+  }>;
+  unansweredQuestions: Array<{
+    id: string;
+    conversationId: string;
+    category: string;
+    sampleQuestion: string;
+    createdAt: string;
+  }>;
+  commonMissingSkills: Array<{ skill: string; count: number }>;
+}
+
+interface ConversationDetail {
+  conversation: { id: string; title: string; created_at: string };
+  messages: Array<{
+    id: string;
+    role: string;
+    content: string;
+    kind: string;
+    created_at: string;
+  }>;
+  usageEvents: Array<{
+    id: string;
+    stage: string;
+    model: string;
+    input_tokens: number;
+    output_tokens: number;
+    cost_usd: number;
+    latency_ms: number;
+    created_at: string;
+  }>;
+  feedback: Array<{ message_id: string; rating: string }>;
+  sentimentEvals: Array<{ sentiment: string; confidence: number }>;
+}
+
+const SENTIMENT_COLORS: Record<string, string> = {
+  happy: '#10b981',
+  neutral: '#f59e0b',
+  not_happy: '#ef4444',
+};
+
+function formatUsd(val: number): string {
+  if (val <= 0) return '$0.0000';
+  if (val < 0.01) return `$${val.toFixed(6)}`;
+  return `$${val.toFixed(4)}`;
+}
+
+export default function DashboardPage() {
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
+  const [convDetail, setConvDetail] = useState<ConversationDetail | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+
+  const fetchDashboard = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      const res = await fetch(`/api/dashboard?${params.toString()}`);
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || 'Failed to load dashboard.');
+      }
+      setData(json);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not load dashboard.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [from, to]);
+
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams();
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+
+    fetch(`/api/dashboard?${params.toString()}`)
+      .then(async (res) => {
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json.error || 'Failed to load dashboard.');
+        }
+        return json as DashboardData;
+      })
+      .then((json) => {
+        if (active) {
+          setData(json);
+          setError(null);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : 'Could not load dashboard.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [from, to]);
+
+  const openDetail = async (id: string) => {
+    setSelectedConvId(id);
+    setLoadingDetail(true);
+    setConvDetail(null);
+    try {
+      const res = await fetch(`/api/dashboard/conversations/${id}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to load details.');
+      setConvDetail(json);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not load conversation.'
+      );
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f4f6f8] text-[#111b21]">
+      {/* Header */}
+      <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-[#075E54] px-6 py-4 text-white shadow-sm">
+        <div className="flex items-center gap-3">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-medium hover:bg-white/25"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Chat
+          </Link>
+          <div>
+            <h1 className="text-lg font-semibold">
+              Alumnx AI Assistant — Analytics Dashboard
+            </h1>
+            <p className="text-xs text-white/80">
+              Usage, Token Cost, Human Feedback &amp; AI Sentiment
+            </p>
+          </div>
+        </div>
+
+        {/* Date Filter */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5">
+            <Calendar className="h-3.5 w-3.5" />
+            <input
+              type="date"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              className="bg-transparent text-white outline-none [color-scheme:dark]"
+              aria-label="From date"
+            />
+            <span>to</span>
+            <input
+              type="date"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              className="bg-transparent text-white outline-none [color-scheme:dark]"
+              aria-label="To date"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => void fetchDashboard()}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-3 py-1.5 font-semibold text-[#075E54] hover:bg-[#20bd5a]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Refresh
+          </button>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-7xl space-y-6 p-6">
+        {error && (
+          <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+
+        {loading && !data ? (
+          <div className="rounded-xl bg-white p-12 text-center text-sm text-[#667781] shadow-xs">
+            Loading analytics...
+          </div>
+        ) : data ? (
+          <>
+            {/* KPI Cards */}
+            <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
+                <div className="flex items-center justify-between text-xs text-[#667781]">
+                  <span>Total Conversations</span>
+                  <MessageSquare className="h-4 w-4 text-[#008069]" />
+                </div>
+                <div className="mt-2 text-2xl font-bold">
+                  {data.kpis.totalConversations.toLocaleString()}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
+                <div className="flex items-center justify-between text-xs text-[#667781]">
+                  <span>Total Queries</span>
+                  <Bot className="h-4 w-4 text-[#008069]" />
+                </div>
+                <div className="mt-2 text-2xl font-bold">
+                  {data.kpis.totalQueries.toLocaleString()}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
+                <div className="flex items-center justify-between text-xs text-[#667781]">
+                  <span>Total Tokens</span>
+                  <Cpu className="h-4 w-4 text-[#008069]" />
+                </div>
+                <div className="mt-2 text-2xl font-bold">
+                  {data.kpis.totalTokens.toLocaleString()}
+                </div>
+                <div className="mt-1 text-[11px] text-[#667781]">
+                  In: {data.kpis.totalInputTokens.toLocaleString()} • Out:{' '}
+                  {data.kpis.totalOutputTokens.toLocaleString()}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
+                <div className="flex items-center justify-between text-xs text-[#667781]">
+                  <span>Estimated Cost</span>
+                  <Coins className="h-4 w-4 text-[#008069]" />
+                </div>
+                <div className="mt-2 text-2xl font-bold">
+                  {formatUsd(data.kpis.estimatedCostUsd)}
+                </div>
+              </div>
+            </section>
+
+            {/* Charts Row 1: Question Types + Sentiment Donut + Feedback Source Split */}
+            <section className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+              <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
+                <h2 className="mb-4 text-sm font-semibold">Question Types</h2>
+                {data.questionTypes.length === 0 ? (
+                  <p className="py-12 text-center text-xs text-[#667781]">
+                    No question data yet.
+                  </p>
+                ) : (
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={data.questionTypes}
+                        layout="vertical"
+                        margin={{ left: 10, right: 16 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis type="number" allowDecimals={false} />
+                        <YAxis
+                          dataKey="category"
+                          type="category"
+                          width={125}
+                          tick={{ fontSize: 11 }}
+                        />
+                        <Tooltip />
+                        <Bar dataKey="count" fill="#008069" radius={[0, 4, 4, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
+                <h2 className="mb-4 text-sm font-semibold">
+                  Sentiment Distribution
+                </h2>
+                {data.sentimentDistribution.every((d) => d.value === 0) ? (
+                  <p className="py-12 text-center text-xs text-[#667781]">
+                    No feedback or sentiment evaluations yet.
+                  </p>
+                ) : (
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={data.sentimentDistribution}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={50}
+                          outerRadius={80}
+                          paddingAngle={3}
+                        >
+                          {data.sentimentDistribution.map((entry) => (
+                            <Cell
+                              key={entry.key}
+                              fill={SENTIMENT_COLORS[entry.key] ?? '#94a3b8'}
+                            />
+                          ))}
+                        </Pie>
+                        <Tooltip />
+                        <Legend />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+
+              {/* Separate & Clearly Labelled Human vs AI Split */}
+              <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef] flex flex-col justify-between">
+                <div>
+                  <h2 className="mb-1 text-sm font-semibold">
+                    Feedback Source Split
+                  </h2>
+                  <p className="mb-4 text-xs text-[#667781]">
+                    Human feedback and AI sentiment are stored separately and
+                    never merged or overwritten.
+                  </p>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
+                        <UserCheck className="h-4 w-4" />
+                        Human Provided (feedback table)
+                      </span>
+                      <span className="text-lg font-bold text-emerald-900">
+                        {data.feedbackSourceSplit.humanProvidedCount}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex gap-3 text-[11px] text-emerald-800">
+                      <span>
+                        Happy: {data.feedbackSourceSplit.humanCounts.happy}
+                      </span>
+                      <span>
+                        Neutral: {data.feedbackSourceSplit.humanCounts.neutral}
+                      </span>
+                      <span>
+                        Not happy:{' '}
+                        {data.feedbackSourceSplit.humanCounts.not_happy}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900">
+                        <Bot className="h-4 w-4" />
+                        AI Evaluated (sentiment_evals table)
+                      </span>
+                      <span className="text-lg font-bold text-sky-900">
+                        {data.feedbackSourceSplit.aiEvaluatedCount}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex gap-3 text-[11px] text-sky-800">
+                      <span>
+                        Happy: {data.feedbackSourceSplit.aiCounts.happy}
+                      </span>
+                      <span>
+                        Neutral: {data.feedbackSourceSplit.aiCounts.neutral}
+                      </span>
+                      <span>
+                        Not happy: {data.feedbackSourceSplit.aiCounts.not_happy}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Charts Row 2: Daily Trend + Cost by Stage */}
+            <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
+                <h2 className="mb-4 text-sm font-semibold">
+                  Token &amp; Cost Trend by Day
+                </h2>
+                {data.dailyTrend.length === 0 ? (
+                  <p className="py-12 text-center text-xs text-[#667781]">
+                    No usage events recorded yet.
+                  </p>
+                ) : (
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={data.dailyTrend}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                        <YAxis yAxisId="left" tick={{ fontSize: 11 }} />
+                        <YAxis
+                          yAxisId="right"
+                          orientation="right"
+                          tick={{ fontSize: 11 }}
+                        />
+                        <Tooltip />
+                        <Legend />
+                        <Line
+                          yAxisId="left"
+                          type="monotone"
+                          dataKey="tokens"
+                          name="Tokens"
+                          stroke="#008069"
+                          strokeWidth={2}
+                        />
+                        <Line
+                          yAxisId="right"
+                          type="monotone"
+                          dataKey="costUsd"
+                          name="Cost (USD)"
+                          stroke="#0284c7"
+                          strokeWidth={2}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
+                <h2 className="mb-4 text-sm font-semibold">Cost by Stage</h2>
+                {data.costByStage.length === 0 ? (
+                  <p className="py-12 text-center text-xs text-[#667781]">
+                    No stage data recorded yet.
+                  </p>
+                ) : (
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={data.costByStage}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="stage" tick={{ fontSize: 11 }} />
+                        <YAxis tick={{ fontSize: 11 }} />
+                        <Tooltip />
+                        <Bar
+                          dataKey="costUsd"
+                          name="Cost (USD)"
+                          fill="#075E54"
+                          radius={[4, 4, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Extra Panels: Unanswered Questions + Common Missing Skills */}
+            <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
+                <h2 className="mb-3 text-sm font-semibold">
+                  Questions Not Answered from Knowledge Base
+                </h2>
+                {data.unansweredQuestions.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-[#667781]">
+                    All logged questions were answered from the Knowledge Base.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[#f0f2f5] text-xs">
+                    {data.unansweredQuestions.map((uq) => (
+                      <li
+                        key={uq.id}
+                        className="flex items-center justify-between gap-3 py-2.5"
+                      >
+                        <span className="line-clamp-1 font-medium text-[#111b21]">
+                          {uq.sampleQuestion}
+                        </span>
+                        <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800">
+                          {uq.category}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
+                <h2 className="mb-3 text-sm font-semibold">
+                  Most Common Missing Skills in Resumes
+                </h2>
+                {data.commonMissingSkills.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-[#667781]">
+                    No resume skill gap data yet.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {data.commonMissingSkills.map((ms) => (
+                      <span
+                        key={ms.skill}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#d1d7db] bg-[#f8f9fa] px-3 py-1 text-xs"
+                      >
+                        <span className="font-medium">{ms.skill}</span>
+                        <span className="rounded-full bg-[#008069] px-1.5 py-0.2 text-[10px] text-white">
+                          {ms.count}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Recent Conversations Table */}
+            <section className="rounded-xl bg-white p-5 shadow-xs border border-[#e9edef]">
+              <h2 className="mb-3 text-sm font-semibold">
+                Recent Conversations (click a row for per-query breakdown)
+              </h2>
+              {data.recentConversations.length === 0 ? (
+                <p className="py-6 text-center text-xs text-[#667781]">
+                  No conversations recorded yet.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#e9edef] text-[#667781]">
+                      <tr>
+                        <th className="py-2 pr-4 font-medium">
+                          Sample Question
+                        </th>
+                        <th className="py-2 pr-4 font-medium">
+                          Human Feedback
+                        </th>
+                        <th className="py-2 pr-4 font-medium">AI Sentiment</th>
+                        <th className="py-2 pr-4 font-medium">Source</th>
+                        <th className="py-2 pr-4 font-medium">Tokens (In/Out)</th>
+                        <th className="py-2 font-medium">Cost</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f0f2f5]">
+                      {data.recentConversations.map((c) => (
+                        <tr
+                          key={c.id}
+                          onClick={() => void openDetail(c.id)}
+                          className="cursor-pointer transition hover:bg-[#f8f9fa]"
+                        >
+                          <td className="max-w-xs truncate py-2.5 pr-4 font-medium">
+                            {c.sampleQuestion}
+                          </td>
+                          <td className="py-2.5 pr-4 capitalize">
+                            {c.humanFeedback
+                              ? c.humanFeedback.replace('_', ' ')
+                              : '—'}
+                          </td>
+                          <td className="py-2.5 pr-4 capitalize">
+                            {c.aiSentiment
+                              ? `${c.aiSentiment.replace('_', ' ')} (${Math.round((c.aiConfidence ?? 0) * 100)}%)`
+                              : '—'}
+                          </td>
+                          <td className="py-2.5 pr-4">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                c.sentimentSource === 'Human Provided'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : c.sentimentSource === 'AI Evaluated'
+                                    ? 'bg-sky-100 text-sky-800'
+                                    : 'bg-gray-100 text-gray-600'
+                              }`}
+                            >
+                              {c.sentimentSource}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-4">
+                            {c.inputTokens.toLocaleString()} /{' '}
+                            {c.outputTokens.toLocaleString()}
+                          </td>
+                          <td className="py-2.5 font-mono">
+                            {formatUsd(c.costUsd)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </>
+        ) : null}
+      </main>
+
+      {/* Single Conversation Click-through Modal */}
+      {selectedConvId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-xl">
+            <div className="flex items-center justify-between bg-[#075E54] px-5 py-3.5 text-white">
+              <h3 className="text-sm font-semibold">
+                Conversation Per-Query Breakdown
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSelectedConvId(null)}
+                className="rounded p-1 hover:bg-white/15"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+              {loadingDetail ? (
+                <p className="py-8 text-center text-[#667781]">
+                  Loading conversation breakdown...
+                </p>
+              ) : convDetail ? (
+                <>
+                  <div>
+                    <h4 className="mb-2 font-semibold text-[#075E54]">
+                      Messages ({convDetail.messages.length})
+                    </h4>
+                    <div className="space-y-2">
+                      {convDetail.messages.map((m) => (
+                        <div
+                          key={m.id}
+                          className={`rounded-lg p-3 ${
+                            m.role === 'user'
+                              ? 'bg-[#d9fdd3]'
+                              : 'bg-[#f4f6f8] border border-[#e9edef]'
+                          }`}
+                        >
+                          <div className="mb-1 font-semibold uppercase text-[10px] text-[#54656f]">
+                            {m.role} • {m.kind}
+                          </div>
+                          <p className="whitespace-pre-wrap">{m.content}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 className="mb-2 font-semibold text-[#075E54]">
+                      Usage Events Breakdown ({convDetail.usageEvents.length})
+                    </h4>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-[#e9edef] text-[#667781]">
+                          <tr>
+                            <th className="py-1.5 pr-3">Stage</th>
+                            <th className="py-1.5 pr-3">Model</th>
+                            <th className="py-1.5 pr-3">In</th>
+                            <th className="py-1.5 pr-3">Out</th>
+                            <th className="py-1.5 pr-3">Latency</th>
+                            <th className="py-1.5">Cost</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#f0f2f5]">
+                          {convDetail.usageEvents.map((ev) => (
+                            <tr key={ev.id}>
+                              <td className="py-1.5 pr-3 font-medium">
+                                {ev.stage}
+                              </td>
+                              <td className="py-1.5 pr-3">{ev.model}</td>
+                              <td className="py-1.5 pr-3">
+                                {ev.input_tokens.toLocaleString()}
+                              </td>
+                              <td className="py-1.5 pr-3">
+                                {ev.output_tokens.toLocaleString()}
+                              </td>
+                              <td className="py-1.5 pr-3">
+                                {ev.latency_ms}ms
+                              </td>
+                              <td className="py-1.5 font-mono">
+                                {formatUsd(Number(ev.cost_usd))}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

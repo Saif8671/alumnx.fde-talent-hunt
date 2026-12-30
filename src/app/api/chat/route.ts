@@ -6,6 +6,7 @@ import {
   generateKbChatReply,
   type ChatHistoryItem,
 } from '@/lib/gemini/client';
+import { evaluateConversationSentiment } from '@/lib/gemini/sentiment';
 import {
   checkRateLimit,
   isValidDeviceId,
@@ -201,6 +202,42 @@ export async function POST(req: NextRequest) {
         .update({ updated_at: new Date().toISOString() })
         .eq('id', conversationId),
     ]);
+
+    // Auto-run Flash-Lite sentiment evaluation when no human feedback exists or every 3 turns
+    const turnCount = history.length + 2;
+    const { count: feedbackCount } = await supabase
+      .from('feedback')
+      .select('id', { count: 'exact', head: true })
+      .eq('conversation_id', conversationId);
+
+    if ((feedbackCount ?? 0) === 0 || turnCount % 6 === 0) {
+      try {
+        const sentimentRes = await evaluateConversationSentiment([
+          ...history,
+          { role: 'user', content: rawMessage },
+          { role: 'assistant', content: reply.text },
+        ]);
+        await Promise.all([
+          supabase.from('sentiment_evals').insert({
+            conversation_id: conversationId,
+            sentiment: sentimentRes.sentiment,
+            confidence: sentimentRes.confidence,
+          }),
+          supabase.from('usage_events').insert({
+            conversation_id: conversationId,
+            message_id: assistantMsgRow.id,
+            stage: 'sentiment',
+            model: sentimentRes.metrics.model,
+            input_tokens: sentimentRes.metrics.inputTokens,
+            output_tokens: sentimentRes.metrics.outputTokens,
+            cost_usd: sentimentRes.metrics.costUsd,
+            latency_ms: sentimentRes.metrics.latencyMs,
+          }),
+        ]);
+      } catch (sentErr) {
+        console.warn('[Sentiment] Evaluation failed:', sentErr);
+      }
+    }
 
     // Fetch updated conversation totals
     const { data: allUsage } = await supabase

@@ -4,12 +4,18 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   BarChart3,
+  Briefcase,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
+  FileText,
+  Frown,
+  Meh,
   Menu,
   MessageSquarePlus,
   Paperclip,
   Send,
+  Smile,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -21,6 +27,18 @@ interface ConversationItem {
   updated_at: string;
 }
 
+interface JobCard {
+  id: string;
+  title: string;
+  company: string;
+  location: string;
+  url: string;
+  fitScore: number;
+  matchedSkills?: string[];
+  missingSkills?: string[];
+  reason?: string;
+}
+
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -28,6 +46,13 @@ interface ChatMessage {
   kind: 'text' | 'resume' | 'jobs';
   metadata?: Record<string, unknown>;
   created_at: string;
+}
+
+interface ResumeProfile {
+  id: string;
+  skills: string[];
+  self_reported_skills: string[];
+  summary: string;
 }
 
 interface MessageUsage {
@@ -44,7 +69,10 @@ interface ConversationTotals {
   costUsd: number;
 }
 
+type FeedbackRating = 'happy' | 'neutral' | 'not_happy';
+
 const DEVICE_ID_STORAGE_KEY = 'alumnx_device_id';
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
 function getOrCreateDeviceId(): string {
   if (typeof window === 'undefined') return '';
@@ -86,6 +114,12 @@ export default function ChatApp() {
   const [usageByMessage, setUsageByMessage] = useState<
     Record<string, MessageUsage>
   >({});
+  const [feedbackByMessage, setFeedbackByMessage] = useState<
+    Record<string, FeedbackRating>
+  >({});
+  const [resumeProfile, setResumeProfile] = useState<ResumeProfile | null>(
+    null
+  );
   const [totals, setTotals] = useState<ConversationTotals>({
     inputTokens: 0,
     outputTokens: 0,
@@ -96,10 +130,12 @@ export default function ChatApp() {
   const [loadingList, setLoadingList] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
+  const [uploadingResume, setUploadingResume] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -107,7 +143,7 @@ export default function ChatApp() {
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages, sending, scrollToBottom]);
+  }, [messages, sending, uploadingResume, scrollToBottom]);
 
   const loadConversations = useCallback(async (devId: string) => {
     setLoadingList(true);
@@ -130,12 +166,40 @@ export default function ChatApp() {
   }, []);
 
   useEffect(() => {
+    let active = true;
     const id = getOrCreateDeviceId();
-    setDeviceId(id);
-    if (id) {
-      void loadConversations(id);
-    }
-  }, [loadConversations]);
+    if (!id) return;
+
+    fetch(`/api/conversations?deviceId=${encodeURIComponent(id)}`)
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Could not load conversations.');
+        }
+        return data;
+      })
+      .then((data) => {
+        if (active) {
+          setDeviceId(id);
+          setConversations(data.conversations ?? []);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setDeviceId(id);
+          setError(
+            err instanceof Error ? err.message : 'Failed to load conversations.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingList(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const openConversation = useCallback(
     async (convId: string) => {
@@ -154,6 +218,8 @@ export default function ChatApp() {
         }
         setMessages(data.messages ?? []);
         setUsageByMessage(data.usageByMessage ?? {});
+        setFeedbackByMessage(data.feedbackByMessage ?? {});
+        setResumeProfile(data.resumeProfile ?? null);
         setTotals(
           data.totals ?? { inputTokens: 0, outputTokens: 0, costUsd: 0 }
         );
@@ -172,6 +238,8 @@ export default function ChatApp() {
     setActiveConversationId(null);
     setMessages([]);
     setUsageByMessage({});
+    setFeedbackByMessage({});
+    setResumeProfile(null);
     setTotals({ inputTokens: 0, outputTokens: 0, costUsd: 0 });
     setError(null);
     setSidebarOpen(false);
@@ -180,7 +248,7 @@ export default function ChatApp() {
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed || sending || !deviceId) return;
+    if (!trimmed || sending || uploadingResume || !deviceId) return;
 
     setError(null);
     setSending(true);
@@ -236,13 +304,139 @@ export default function ChatApp() {
     }
   };
 
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !deviceId || sending || uploadingResume) return;
+
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.pdf') && !lower.endsWith('.docx')) {
+      setError('Unsupported file type. Please upload a .pdf or .docx resume.');
+      return;
+    }
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      setError('File is too large. Maximum resume size is 5 MB.');
+      return;
+    }
+
+    setError(null);
+    setUploadingResume(true);
+
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('deviceId', deviceId);
+      if (activeConversationId) {
+        formData.append('conversationId', activeConversationId);
+      }
+
+      const res = await fetch('/api/resume', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to analyze resume.');
+      }
+
+      setActiveConversationId(data.conversationId);
+      setMessages((prev) => [...prev, data.userMessage, data.assistantMessage]);
+      if (data.resumeProfile) {
+        setResumeProfile(data.resumeProfile);
+      }
+      if (data.messageUsage && data.assistantMessage?.id) {
+        setUsageByMessage((prev) => ({
+          ...prev,
+          [data.assistantMessage.id]: data.messageUsage,
+        }));
+      }
+      if (data.conversationTotals) {
+        setTotals(data.conversationTotals);
+      }
+      await loadConversations(deviceId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Resume upload failed.');
+    } finally {
+      setUploadingResume(false);
+    }
+  };
+
+  const handleConfirmSkill = async (skill: string, confirmed: boolean) => {
+    if (!activeConversationId || !deviceId || sending || uploadingResume) return;
+    setError(null);
+    setSending(true);
+    try {
+      const res = await fetch('/api/resume/confirm-skill', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId,
+          conversationId: activeConversationId,
+          skill,
+          confirmed,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not update skill.');
+      }
+      setMessages((prev) => [...prev, data.userMessage, data.assistantMessage]);
+      if (data.resumeProfile) {
+        setResumeProfile(data.resumeProfile);
+      }
+      if (data.messageUsage && data.assistantMessage?.id) {
+        setUsageByMessage((prev) => ({
+          ...prev,
+          [data.assistantMessage.id]: data.messageUsage,
+        }));
+      }
+      if (data.conversationTotals) {
+        setTotals(data.conversationTotals);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to confirm skill.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleFeedback = async (messageId: string, rating: FeedbackRating) => {
+    if (!activeConversationId || !deviceId) return;
+    const prevRating = feedbackByMessage[messageId];
+    setFeedbackByMessage((prev) => ({ ...prev, [messageId]: rating }));
+
+    try {
+      const res = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId,
+          conversationId: activeConversationId,
+          messageId,
+          rating,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || 'Could not save feedback.');
+      }
+    } catch (err) {
+      setFeedbackByMessage((prev) => {
+        const copy = { ...prev };
+        if (prevRating) copy[messageId] = prevRating;
+        else delete copy[messageId];
+        return copy;
+      });
+      setError(err instanceof Error ? err.message : 'Failed to save feedback.');
+    }
+  };
+
   const toggleUsage = (msgId: string) => {
     setExpandedUsage((prev) => ({ ...prev, [msgId]: !prev[msgId] }));
   };
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-[#eae6df] text-[#111b21]">
-      {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-20 bg-black/40 md:hidden"
@@ -250,7 +444,7 @@ export default function ChatApp() {
         />
       )}
 
-      {/* Left Sidebar: Conversations */}
+      {/* Left Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-30 flex w-72 flex-col border-r border-[#d1d7db] bg-white transition-transform duration-200 md:static md:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
@@ -289,7 +483,7 @@ export default function ChatApp() {
             </div>
           ) : conversations.length === 0 ? (
             <div className="p-6 text-center text-xs text-[#667781]">
-              No conversations yet. Ask a question to get started!
+              No conversations yet. Ask a question or upload a resume!
             </div>
           ) : (
             <ul className="divide-y divide-[#f0f2f5]">
@@ -332,7 +526,6 @@ export default function ChatApp() {
 
       {/* Main Chat Panel */}
       <main className="flex flex-1 flex-col overflow-hidden">
-        {/* WhatsApp Green Header */}
         <header className="flex h-16 shrink-0 items-center justify-between bg-[#075E54] px-4 text-white shadow-sm">
           <div className="flex items-center gap-3">
             <button
@@ -373,9 +566,33 @@ export default function ChatApp() {
           </div>
         </header>
 
-        {/* Error Banner */}
+        {/* Active Resume Skills Bar (Resume vs Self-reported) */}
+        {resumeProfile && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-[#d1d7db] bg-[#f8f9fa] px-4 py-2 text-[11px]">
+            <span className="font-semibold text-[#075E54]">Profile Skills:</span>
+            {(resumeProfile.skills ?? []).slice(0, 8).map((s) => (
+              <span
+                key={`res-${s}`}
+                className="rounded-full bg-[#e7f8ef] px-2 py-0.5 text-[#075E54]"
+                title="Extracted from resume"
+              >
+                {s}
+              </span>
+            ))}
+            {(resumeProfile.self_reported_skills ?? []).map((s) => (
+              <span
+                key={`self-${s}`}
+                className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900 border border-amber-300"
+                title="Self-reported in chat"
+              >
+                {s} (Self-reported)
+              </span>
+            ))}
+          </div>
+        )}
+
         {error && (
-          <div className="flex items-center justify-between bg-red-50 px-4 py-2 text-xs text-red-700 border-b border-red-200">
+          <div className="flex items-center justify-between border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">
             <span>{error}</span>
             <button
               type="button"
@@ -407,9 +624,9 @@ export default function ChatApp() {
                 Welcome to Alumnx AI Labs Assistant
               </p>
               <p className="mt-2 text-xs leading-relaxed text-[#54656f]">
-                Ask me anything about Alumnx programs, cohorts, schedules, or
-                career guidance. Answers are strictly grounded in the Alumnx
-                Knowledge Base.
+                Ask me anything about Alumnx programs, cohorts, or upload your
+                resume (PDF or .docx, up to 5 MB) using the paperclip button for
+                personalized job matches.
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
                 {[
@@ -429,10 +646,22 @@ export default function ChatApp() {
             </div>
           ) : (
             <div className="mx-auto flex max-w-3xl flex-col gap-3">
-              {messages.map((msg) => {
+              {messages.map((msg, idx) => {
                 const isUser = msg.role === 'user';
                 const usage = usageByMessage[msg.id];
                 const isExpanded = !!expandedUsage[msg.id];
+                const rating = feedbackByMessage[msg.id];
+                const jobs =
+                  msg.kind === 'jobs' &&
+                  Array.isArray(msg.metadata?.jobs)
+                    ? (msg.metadata.jobs as JobCard[])
+                    : [];
+                const gapSkill =
+                  msg.kind === 'jobs' &&
+                  typeof msg.metadata?.gapSkill === 'string'
+                    ? msg.metadata.gapSkill
+                    : null;
+                const isLatestMessage = idx === messages.length - 1;
 
                 return (
                   <div
@@ -442,46 +671,167 @@ export default function ChatApp() {
                     }`}
                   >
                     <div
-                      className={`relative max-w-[85%] rounded-lg px-3.5 py-2 text-sm shadow-sm sm:max-w-[72%] ${
+                      className={`relative max-w-[90%] rounded-lg px-3.5 py-2.5 text-sm shadow-sm sm:max-w-[78%] ${
                         isUser
                           ? 'rounded-tr-none bg-[#d9fdd3] text-[#111b21]'
                           : 'rounded-tl-none bg-white text-[#111b21]'
                       }`}
                     >
+                      {msg.kind === 'resume' && (
+                        <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-[#075E54]">
+                          <FileText className="h-4 w-4" />
+                          <span>Resume Uploaded</span>
+                        </div>
+                      )}
+
                       <p className="whitespace-pre-wrap leading-relaxed">
                         {msg.content}
                       </p>
+
+                      {/* Job Cards */}
+                      {jobs.length > 0 && (
+                        <div className="mt-3 flex flex-col gap-2.5">
+                          {jobs.map((job) => (
+                            <div
+                              key={job.id}
+                              className="rounded-lg border border-[#e9edef] bg-[#f8f9fa] p-3"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <div className="flex items-center gap-1.5 font-semibold text-[#111b21]">
+                                    <Briefcase className="h-3.5 w-3.5 text-[#008069]" />
+                                    <span>{job.title}</span>
+                                  </div>
+                                  <div className="text-xs text-[#54656f]">
+                                    {job.company} • {job.location}
+                                  </div>
+                                </div>
+                                <span className="shrink-0 rounded-full bg-[#e7f8ef] px-2 py-0.5 text-xs font-semibold text-[#075E54]">
+                                  {job.fitScore}% fit
+                                </span>
+                              </div>
+                              {job.reason && (
+                                <p className="mt-1.5 text-xs text-[#3b4a54]">
+                                  {job.reason}
+                                </p>
+                              )}
+                              {job.url && job.url !== '#' && (
+                                <a
+                                  href={job.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-[#008069] hover:underline"
+                                >
+                                  View Job
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Gap Question Quick Reply */}
+                      {gapSkill && isLatestMessage && !sending && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleConfirmSkill(gapSkill, true)}
+                            className="rounded-full bg-[#008069] px-3 py-1 text-xs font-medium text-white hover:bg-[#016b58]"
+                          >
+                            Yes, I have used {gapSkill}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleConfirmSkill(gapSkill, false)
+                            }
+                            className="rounded-full border border-[#d1d7db] bg-white px-3 py-1 text-xs font-medium text-[#54656f] hover:bg-[#f0f2f5]"
+                          >
+                            No
+                          </button>
+                        </div>
+                      )}
+
                       <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-[#667781]">
                         <span>{formatTime(msg.created_at)}</span>
                       </div>
                     </div>
 
-                    {/* Expandable token & cost line for assistant answers */}
-                    {!isUser && usage && (
-                      <div className="mt-1 pl-1">
-                        <button
-                          type="button"
-                          onClick={() => toggleUsage(msg.id)}
-                          className="inline-flex items-center gap-1 text-[11px] text-[#54656f] hover:text-[#111b21]"
-                        >
-                          <span>
-                            {(
-                              usage.inputTokens + usage.outputTokens
-                            ).toLocaleString()}{' '}
-                            tokens • {formatUsd(usage.costUsd)}
-                          </span>
-                          {isExpanded ? (
-                            <ChevronUp className="h-3 w-3" />
-                          ) : (
-                            <ChevronDown className="h-3 w-3" />
-                          )}
-                        </button>
-                        {isExpanded && (
-                          <div className="mt-0.5 rounded bg-white/80 px-2 py-1 text-[11px] text-[#54656f] shadow-xs">
-                            Model: {usage.model} • Input:{' '}
-                            {usage.inputTokens.toLocaleString()} • Output:{' '}
-                            {usage.outputTokens.toLocaleString()} • Latency:{' '}
-                            {usage.latencyMs}ms
+                    {/* Assistant message footer: Feedback + Expandable Token/Cost */}
+                    {!isUser && (
+                      <div className="mt-1 flex flex-wrap items-center gap-3 pl-1">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleFeedback(msg.id, 'happy')}
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition ${
+                              rating === 'happy'
+                                ? 'bg-emerald-100 text-emerald-800 font-semibold'
+                                : 'text-[#54656f] hover:bg-white/80'
+                            }`}
+                            title="Happy"
+                          >
+                            <Smile className="h-3 w-3" />
+                            Happy
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleFeedback(msg.id, 'neutral')}
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition ${
+                              rating === 'neutral'
+                                ? 'bg-amber-100 text-amber-800 font-semibold'
+                                : 'text-[#54656f] hover:bg-white/80'
+                            }`}
+                            title="Neutral"
+                          >
+                            <Meh className="h-3 w-3" />
+                            Neutral
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleFeedback(msg.id, 'not_happy')
+                            }
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition ${
+                              rating === 'not_happy'
+                                ? 'bg-red-100 text-red-800 font-semibold'
+                                : 'text-[#54656f] hover:bg-white/80'
+                            }`}
+                            title="Not happy"
+                          >
+                            <Frown className="h-3 w-3" />
+                            Not happy
+                          </button>
+                        </div>
+
+                        {usage && (
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => toggleUsage(msg.id)}
+                              className="inline-flex items-center gap-1 text-[11px] text-[#54656f] hover:text-[#111b21]"
+                            >
+                              <span>
+                                {(
+                                  usage.inputTokens + usage.outputTokens
+                                ).toLocaleString()}{' '}
+                                tokens • {formatUsd(usage.costUsd)}
+                              </span>
+                              {isExpanded ? (
+                                <ChevronUp className="h-3 w-3" />
+                              ) : (
+                                <ChevronDown className="h-3 w-3" />
+                              )}
+                            </button>
+                            {isExpanded && (
+                              <div className="mt-0.5 rounded bg-white/80 px-2 py-1 text-[11px] text-[#54656f] shadow-xs">
+                                Model: {usage.model} • Input:{' '}
+                                {usage.inputTokens.toLocaleString()} • Output:{' '}
+                                {usage.outputTokens.toLocaleString()} • Latency:{' '}
+                                {usage.latencyMs}ms
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -490,12 +840,15 @@ export default function ChatApp() {
                 );
               })}
 
-              {sending && (
+              {(sending || uploadingResume) && (
                 <div className="flex items-start">
-                  <div className="flex items-center gap-1.5 rounded-lg rounded-tl-none bg-white px-4 py-3 shadow-sm">
+                  <div className="flex items-center gap-2 rounded-lg rounded-tl-none bg-white px-4 py-3 text-xs text-[#54656f] shadow-sm">
                     <span className="h-2 w-2 animate-bounce rounded-full bg-[#667781] [animation-delay:-0.3s]" />
                     <span className="h-2 w-2 animate-bounce rounded-full bg-[#667781] [animation-delay:-0.15s]" />
                     <span className="h-2 w-2 animate-bounce rounded-full bg-[#667781]" />
+                    {uploadingResume && (
+                      <span>Analyzing resume &amp; matching jobs...</span>
+                    )}
                   </div>
                 </div>
               )}
@@ -505,16 +858,24 @@ export default function ChatApp() {
           )}
         </div>
 
-        {/* Bottom Message Composer */}
+        {/* Bottom Composer */}
         <form
           onSubmit={handleSend}
           className="flex shrink-0 items-center gap-2 bg-[#f0f2f5] px-3 py-2.5 sm:px-4"
         >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            onChange={handleFileChange}
+            className="hidden"
+          />
           <button
             type="button"
-            disabled
-            title="Resume upload (PDF/DOCX) coming in Phase 2"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#54656f] opacity-50 cursor-not-allowed"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={sending || uploadingResume}
+            title="Upload resume (PDF or .docx, max 5 MB)"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#54656f] transition hover:bg-[#e9edef] disabled:opacity-40"
             aria-label="Attach resume"
           >
             <Paperclip className="h-5 w-5" />
@@ -526,13 +887,13 @@ export default function ChatApp() {
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask a question about Alumnx..."
             maxLength={4000}
-            disabled={sending}
+            disabled={sending || uploadingResume}
             className="flex-1 rounded-full bg-white px-4 py-2.5 text-sm text-[#111b21] placeholder-[#667781] outline-none focus:ring-2 focus:ring-[#008069]/40 disabled:opacity-60"
           />
 
           <button
             type="submit"
-            disabled={sending || !input.trim()}
+            disabled={sending || uploadingResume || !input.trim()}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#008069] text-white transition hover:bg-[#016b58] disabled:opacity-40"
             aria-label="Send message"
           >
