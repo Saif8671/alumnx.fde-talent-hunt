@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 import { MISSING_KB_RESPONSE } from '@/lib/kb/loader';
 import {
@@ -247,8 +247,8 @@ export async function POST(req: NextRequest) {
 
     let replyText = MISSING_KB_RESPONSE;
     let answerMetrics: ModelCallMetrics | null = null;
-    const chunkIds = retrieval.chunks.map((c) => c.id);
-    const sections =
+    let chunkIds = retrieval.chunks.map((c) => c.id);
+    let sections =
       retrieval.passedThreshold && retrieval.chunks.length > 0
         ? Array.from(new Set(retrieval.chunks.map((c) => c.section)))
         : retrieval.nearMissSections;
@@ -264,6 +264,17 @@ export async function POST(req: NextRequest) {
       answerMetrics = reply.metrics;
     } else if (retrieval.isNearMiss && retrieval.nearMissSections.length > 0) {
       replyText = `${MISSING_KB_RESPONSE} I'm not certain, but the closest section(s) are: ${retrieval.nearMissSections.join(', ')}. Try rephrasing your question or reach out to support@alumnx.com.`;
+    }
+
+    // Never show source chips when the assistant refused to answer from the KB
+    const isKbRefusal =
+      replyText
+        .toLowerCase()
+        .includes('could not find that in the alumnx knowledge base') &&
+      !retrieval.isNearMiss;
+    if (isKbRefusal) {
+      sections = [];
+      chunkIds = [];
     }
 
     // Save assistant message with chunkIds & bestSimilarity in metadata
@@ -325,77 +336,18 @@ export async function POST(req: NextRequest) {
         latency_ms: answerMetrics.latencyMs,
       });
     }
-    await supabase.from('usage_events').insert(usageInserts);
-
-    // Classify question (and force answered_from_kb = false if below threshold)
-    const classification = await classifyQuestion(rawMessage, replyText);
-    const answeredFromKb =
-      retrieval.passedThreshold && classification.answeredFromKb;
-
     await Promise.all([
-      supabase.from('question_logs').insert({
-        message_id: assistantMsgRow.id,
-        conversation_id: conversationId,
-        category: classification.category,
-        answered_from_kb: answeredFromKb,
-        question_text: sanitizeQuestionText(rawMessage),
-      }),
-      supabase.from('usage_events').insert({
-        conversation_id: conversationId,
-        message_id: assistantMsgRow.id,
-        stage: 'classify',
-        model: classification.metrics.model,
-        input_tokens: classification.metrics.inputTokens,
-        output_tokens: classification.metrics.outputTokens,
-        cost_usd: classification.metrics.costUsd,
-        latency_ms: classification.metrics.latencyMs,
-      }),
+      supabase.from('usage_events').insert(usageInserts),
       supabase
         .from('conversations')
         .update({ updated_at: new Date().toISOString() })
-        .eq('id', conversationId),
+        .eq('id', activeConversationId),
     ]);
-
-    // Auto-run Flash-Lite sentiment evaluation when no human feedback exists or every 3 turns
-    const turnCount = history.length + 2;
-    const { count: feedbackCount } = await supabase
-      .from('feedback')
-      .select('id', { count: 'exact', head: true })
-      .eq('conversation_id', conversationId);
-
-    if ((feedbackCount ?? 0) === 0 || turnCount % 6 === 0) {
-      try {
-        const sentimentRes = await evaluateConversationSentiment([
-          ...history,
-          { role: 'user', content: rawMessage },
-          { role: 'assistant', content: replyText },
-        ]);
-        await Promise.all([
-          supabase.from('sentiment_evals').insert({
-            conversation_id: conversationId,
-            sentiment: sentimentRes.sentiment,
-            confidence: sentimentRes.confidence,
-          }),
-          supabase.from('usage_events').insert({
-            conversation_id: conversationId,
-            message_id: assistantMsgRow.id,
-            stage: 'sentiment',
-            model: sentimentRes.metrics.model,
-            input_tokens: sentimentRes.metrics.inputTokens,
-            output_tokens: sentimentRes.metrics.outputTokens,
-            cost_usd: sentimentRes.metrics.costUsd,
-            latency_ms: sentimentRes.metrics.latencyMs,
-          }),
-        ]);
-      } catch (sentErr) {
-        console.warn('[Sentiment] Evaluation failed:', sentErr);
-      }
-    }
 
     const { data: allUsage } = await supabase
       .from('usage_events')
       .select('input_tokens, output_tokens, cost_usd')
-      .eq('conversation_id', conversationId);
+      .eq('conversation_id', activeConversationId);
 
     const conversationTotals = (allUsage ?? []).reduce(
       (acc, ev) => ({
@@ -409,18 +361,15 @@ export async function POST(req: NextRequest) {
     const msgInputTokens =
       (rewriteMetrics?.inputTokens ?? 0) +
       retrieval.embedMetrics.inputTokens +
-      (answerMetrics?.inputTokens ?? 0) +
-      classification.metrics.inputTokens;
+      (answerMetrics?.inputTokens ?? 0);
     const msgOutputTokens =
       (rewriteMetrics?.outputTokens ?? 0) +
-      (answerMetrics?.outputTokens ?? 0) +
-      classification.metrics.outputTokens;
+      (answerMetrics?.outputTokens ?? 0);
     const msgCostUsd = Number(
       (
         (rewriteMetrics?.costUsd ?? 0) +
         retrieval.embedMetrics.costUsd +
-        (answerMetrics?.costUsd ?? 0) +
-        classification.metrics.costUsd
+        (answerMetrics?.costUsd ?? 0)
       ).toFixed(8)
     );
 
@@ -428,23 +377,100 @@ export async function POST(req: NextRequest) {
       inputTokens: msgInputTokens,
       outputTokens: msgOutputTokens,
       costUsd: msgCostUsd,
-      model: answerMetrics?.model ?? classification.metrics.model,
+      model: answerMetrics?.model ?? retrieval.embedMetrics.model,
       latencyMs:
         (rewriteMetrics?.latencyMs ?? 0) +
         retrieval.embedMetrics.latencyMs +
         (answerMetrics?.latencyMs ?? 0),
     };
 
+    const answeredFromKbQuick = retrieval.passedThreshold && !isKbRefusal;
+
+    // Run classification & sentiment asynchronously after response is sent to minimize latency
+    after(async () => {
+      try {
+        const turnCount = history.length + 2;
+        const { count: feedbackCount } = await supabase
+          .from('feedback')
+          .select('id', { count: 'exact', head: true })
+          .eq('conversation_id', activeConversationId);
+
+        const shouldEvalSentiment =
+          (feedbackCount ?? 0) === 0 || turnCount % 6 === 0;
+
+        const [classification, sentimentRes] = await Promise.all([
+          classifyQuestion(rawMessage, replyText),
+          shouldEvalSentiment
+            ? evaluateConversationSentiment([
+                ...history,
+                { role: 'user', content: rawMessage },
+                { role: 'assistant', content: replyText },
+              ]).catch((err) => {
+                console.warn('[Sentiment] Evaluation failed:', err);
+                return null;
+              })
+            : Promise.resolve(null),
+        ]);
+
+        const answeredFromKb =
+          retrieval.passedThreshold && classification.answeredFromKb;
+
+        const bgTasks: PromiseLike<unknown>[] = [
+          supabase.from('question_logs').insert({
+            message_id: assistantMsgRow.id,
+            conversation_id: activeConversationId,
+            category: classification.category,
+            answered_from_kb: answeredFromKb,
+            question_text: sanitizeQuestionText(rawMessage),
+          }),
+          supabase.from('usage_events').insert({
+            conversation_id: activeConversationId,
+            message_id: assistantMsgRow.id,
+            stage: 'classify',
+            model: classification.metrics.model,
+            input_tokens: classification.metrics.inputTokens,
+            output_tokens: classification.metrics.outputTokens,
+            cost_usd: classification.metrics.costUsd,
+            latency_ms: classification.metrics.latencyMs,
+          }),
+        ];
+
+        if (sentimentRes) {
+          bgTasks.push(
+            supabase.from('sentiment_evals').insert({
+              conversation_id: activeConversationId,
+              sentiment: sentimentRes.sentiment,
+              confidence: sentimentRes.confidence,
+            }),
+            supabase.from('usage_events').insert({
+              conversation_id: activeConversationId,
+              message_id: assistantMsgRow.id,
+              stage: 'sentiment',
+              model: sentimentRes.metrics.model,
+              input_tokens: sentimentRes.metrics.inputTokens,
+              output_tokens: sentimentRes.metrics.outputTokens,
+              cost_usd: sentimentRes.metrics.costUsd,
+              latency_ms: sentimentRes.metrics.latencyMs,
+            })
+          );
+        }
+
+        await Promise.all(bgTasks);
+      } catch (bgErr) {
+        console.warn('[Background analytics] Failed:', bgErr);
+      }
+    });
+
     return NextResponse.json({
-      conversationId,
+      conversationId: activeConversationId,
       userMessage: userMsgRow,
       assistantMessage: assistantMsgRow,
       sources: sections,
       messageUsage,
       conversationTotals,
       classification: {
-        category: classification.category,
-        answeredFromKb,
+        category: 'Others',
+        answeredFromKb: answeredFromKbQuick,
       },
     });
   } catch (err) {
