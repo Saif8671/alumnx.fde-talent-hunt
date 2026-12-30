@@ -27,6 +27,9 @@ import { matchGapSkillReply } from '@/lib/resume/gap-reply';
 import { processSkillConfirmation } from '@/lib/resume/confirm-skill';
 import { sanitizeQuestionText } from '@/lib/privacy';
 
+const GREETING_REGEX =
+  /^(hi|hello|hey|hii+|hola|namaste|good\s+(morning|afternoon|evening)|thanks|thank\s+you|thx)[!.\s]*$/i;
+
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
@@ -189,6 +192,41 @@ export async function POST(req: NextRequest) {
         .from('conversations')
         .update({ title, updated_at: new Date().toISOString() })
         .eq('id', conversationId);
+    }
+
+    // 0. Handle simple greetings/thanks warmly without triggering KB refusal
+    if (GREETING_REGEX.test(rawMessage)) {
+      const greetingReply = /thank/i.test(rawMessage)
+        ? "You're welcome! Let me know if you have any other questions about Alumnx or want to upload a resume for job matches."
+        : "Hi! I'm the Alumnx AI Labs Assistant. Ask me about Alumnx programs, cohorts, or the FDE Talent Hunt, or attach your resume (PDF or .docx) for job recommendations.";
+
+      const { data: assistantMsgRow, error: assistantMsgErr } = await supabase
+        .from('messages')
+        .insert({
+          conversation_id: activeConversationId,
+          role: 'assistant',
+          content: greetingReply,
+          kind: 'text',
+          metadata: { sections: [], greeting: true },
+        })
+        .select('id, role, content, kind, metadata, created_at')
+        .single();
+
+      if (assistantMsgErr || !assistantMsgRow) {
+        throw assistantMsgErr ?? new Error('Failed to save greeting reply.');
+      }
+
+      await supabase
+        .from('conversations')
+        .update({ updated_at: new Date().toISOString() })
+        .eq('id', activeConversationId);
+
+      return NextResponse.json({
+        conversationId: activeConversationId,
+        userMessage: userMsgRow,
+        assistantMessage: assistantMsgRow,
+        sources: [],
+      });
     }
 
     // 1. Rewrite short follow-up if needed
