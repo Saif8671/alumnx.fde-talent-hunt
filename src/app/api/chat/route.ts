@@ -25,6 +25,7 @@ import {
 } from '@/lib/rate-limit';
 import { matchGapSkillReply } from '@/lib/resume/gap-reply';
 import { processSkillConfirmation } from '@/lib/resume/confirm-skill';
+import { sanitizeQuestionText } from '@/lib/privacy';
 
 export async function POST(req: NextRequest) {
   try {
@@ -294,6 +295,7 @@ export async function POST(req: NextRequest) {
         conversation_id: conversationId,
         category: classification.category,
         answered_from_kb: answeredFromKb,
+        question_text: sanitizeQuestionText(rawMessage),
       }),
       supabase.from('usage_events').insert({
         conversation_id: conversationId,

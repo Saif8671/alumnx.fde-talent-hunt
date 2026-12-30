@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
+import { sanitizeQuestionText } from '@/lib/privacy';
 
 export async function GET(req: NextRequest) {
   try {
@@ -54,7 +55,9 @@ export async function GET(req: NextRequest) {
       applyRange(
         supabase
           .from('question_logs')
-          .select('id, message_id, conversation_id, category, answered_from_kb, created_at')
+          .select(
+            'id, message_id, conversation_id, category, answered_from_kb, question_text, created_at'
+          )
           .order('created_at', { ascending: false })
       ),
       applyRange(
@@ -204,12 +207,19 @@ export async function GET(req: NextRequest) {
       },
     ];
 
-    // First user message per conversation
+    // User messages grouped by conversation (for fallback on old question_logs rows)
     const firstQuestionByConv = new Map<string, string>();
+    const userMsgsByConv = new Map<
+      string,
+      Array<{ content: string; created_at: string }>
+    >();
     for (const um of userMsgs) {
       if (!firstQuestionByConv.has(um.conversation_id)) {
         firstQuestionByConv.set(um.conversation_id, um.content);
       }
+      const list = userMsgsByConv.get(um.conversation_id) ?? [];
+      list.push({ content: um.content, created_at: um.created_at });
+      userMsgsByConv.set(um.conversation_id, list);
     }
 
     // Recent conversations table
@@ -242,14 +252,26 @@ export async function GET(req: NextRequest) {
 
     // Unanswered questions (answered_from_kb = false)
     const unansweredLogs = questionLogs.filter((q) => !q.answered_from_kb);
-    const unansweredQuestions = unansweredLogs.slice(0, 15).map((q) => ({
-      id: q.id,
-      conversationId: q.conversation_id,
-      category: q.category,
-      sampleQuestion:
-        firstQuestionByConv.get(q.conversation_id) ?? 'Question not captured',
-      createdAt: q.created_at,
-    }));
+    const unansweredQuestions = unansweredLogs.slice(0, 15).map((q) => {
+      let rawText = q.question_text as string | null | undefined;
+      if (!rawText) {
+        const convUserMsgs = userMsgsByConv.get(q.conversation_id) ?? [];
+        const preceding = [...convUserMsgs]
+          .reverse()
+          .find((m) => m.created_at <= q.created_at);
+        rawText =
+          preceding?.content ??
+          firstQuestionByConv.get(q.conversation_id) ??
+          'Question not captured';
+      }
+      return {
+        id: q.id,
+        conversationId: q.conversation_id,
+        category: q.category,
+        sampleQuestion: sanitizeQuestionText(rawText, 200),
+        createdAt: q.created_at,
+      };
+    });
 
     // Common missing skills from resumes
     const missingSkillCounts = new Map<string, number>();
