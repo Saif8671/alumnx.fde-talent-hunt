@@ -1,12 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 import { isValidUuid } from '@/lib/rate-limit';
+import { isDashboardAuthorized } from '@/lib/auth/dashboard';
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    if (!isDashboardAuthorized(req)) {
+      return NextResponse.json(
+        { error: 'Dashboard passcode required.' },
+        { status: 401 }
+      );
+    }
     const { id } = await context.params;
     if (!isValidUuid(id)) {
       return NextResponse.json(

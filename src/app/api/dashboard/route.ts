@@ -1,9 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 import { sanitizeQuestionText } from '@/lib/privacy';
+import { isDashboardAuthorized } from '@/lib/auth/dashboard';
 
 export async function GET(req: NextRequest) {
   try {
+    if (!isDashboardAuthorized(req)) {
+      return NextResponse.json(
+        { error: 'Dashboard passcode required.' },
+        { status: 401 }
+      );
+    }
     const fromParam = req.nextUrl.searchParams.get('from');
     const toParam = req.nextUrl.searchParams.get('to');
 
