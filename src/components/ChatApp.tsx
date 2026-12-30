@@ -107,6 +107,58 @@ function formatUsd(cost: number): string {
   return `$${cost.toFixed(4)}`;
 }
 
+function renderInlineBold(text: string): React.ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function renderFormattedContent(content: string): React.ReactNode {
+  const lines = content.split(/\r?\n/);
+  const nodes: React.ReactNode[] = [];
+  let listItems: string[] = [];
+
+  const flushList = (keyPrefix: string) => {
+    if (listItems.length === 0) return;
+    nodes.push(
+      <ul key={`ul-${keyPrefix}`} className="my-1 ml-4 list-disc space-y-0.5">
+        {listItems.map((item, i) => (
+          <li key={i}>{renderInlineBold(item)}</li>
+        ))}
+      </ul>
+    );
+    listItems = [];
+  };
+
+  lines.forEach((line, idx) => {
+    const bulletMatch = line.match(/^\s*[*-]\s+(.+)$/);
+    if (bulletMatch) {
+      listItems.push(bulletMatch[1]);
+      return;
+    }
+    flushList(String(idx));
+    if (!line.trim()) {
+      nodes.push(<div key={`br-${idx}`} className="h-2" />);
+    } else {
+      nodes.push(
+        <p key={`p-${idx}`} className="leading-relaxed">
+          {renderInlineBold(line)}
+        </p>
+      );
+    }
+  });
+  flushList('end');
+  return <div className="space-y-0.5">{nodes}</div>;
+}
+
 export default function ChatApp() {
   const [deviceId, setDeviceId] = useState<string>('');
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
@@ -130,6 +182,8 @@ export default function ChatApp() {
   });
   const [expandedUsage, setExpandedUsage] = useState<Record<string, boolean>>({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [input, setInput] = useState('');
   const [loadingList, setLoadingList] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -140,6 +194,7 @@ export default function ChatApp() {
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const tempMsgCounterRef = useRef<number>(0);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -249,13 +304,9 @@ export default function ChatApp() {
     setSidebarOpen(false);
   };
 
-  const handleDeleteConversation = async (
-    e: React.MouseEvent,
-    convId: string
-  ) => {
-    e.stopPropagation();
+  const handleDeleteConversation = async (convId: string) => {
     if (!deviceId) return;
-    if (!window.confirm('Delete this conversation and its history?')) return;
+    setConfirmDeleteId(null);
 
     try {
       const res = await fetch(
@@ -289,17 +340,17 @@ export default function ChatApp() {
     }
   };
 
-  const handleSend = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    const trimmed = input.trim();
+  const sendMessageText = async (rawText: string) => {
+    const trimmed = rawText.trim();
     if (!trimmed || sending || uploadingResume || !deviceId) return;
 
     setError(null);
     setSending(true);
     setInput('');
 
+    tempMsgCounterRef.current += 1;
     const optimisticUserMsg: ChatMessage = {
-      id: `temp-${Date.now()}`,
+      id: `temp-${tempMsgCounterRef.current}`,
       role: 'user',
       content: trimmed,
       kind: 'text',
@@ -351,10 +402,13 @@ export default function ChatApp() {
     }
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !deviceId || sending || uploadingResume) return;
+  const handleSend = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    await sendMessageText(input);
+  };
+
+  const uploadResumeFile = async (file: File) => {
+    if (!deviceId || sending || uploadingResume) return;
 
     const lower = file.name.toLowerCase();
     if (!lower.endsWith('.pdf') && !lower.endsWith('.docx')) {
@@ -559,15 +613,37 @@ export default function ChatApp() {
                         {formatTime(conv.updated_at)}
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={(e) => void handleDeleteConversation(e, conv.id)}
-                      className="mr-2 rounded p-1.5 text-[#667781] opacity-70 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
-                      title="Delete conversation"
-                      aria-label="Delete conversation"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {confirmDeleteId === conv.id ? (
+                      <div className="mr-2 flex items-center gap-1 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteConversation(conv.id)}
+                          className="rounded bg-red-600 px-2 py-1 font-medium text-white hover:bg-red-700"
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="rounded border border-[#d1d7db] bg-white px-2 py-1 text-[#54656f] hover:bg-[#f0f2f5]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteId(conv.id);
+                        }}
+                        className="mr-2 rounded p-2 text-[#667781] opacity-70 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
+                        title="Delete conversation"
+                        aria-label="Delete conversation"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </li>
                 );
               })}
@@ -587,7 +663,33 @@ export default function ChatApp() {
       </aside>
 
       {/* Main Chat Panel */}
-      <main className="flex flex-1 flex-col overflow-hidden">
+      <main
+        className="relative flex flex-1 flex-col overflow-hidden"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDraggingFile(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setIsDraggingFile(false);
+          }
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingFile(false);
+          const dropped = e.dataTransfer.files?.[0];
+          if (dropped) void uploadResumeFile(dropped);
+        }}
+      >
+        {isDraggingFile && (
+          <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-[#075E54]/80 text-white backdrop-blur-xs">
+            <div className="rounded-xl border-2 border-dashed border-white px-8 py-6 text-center">
+              <p className="text-base font-semibold">
+                Drop your resume (PDF or .docx, max 5 MB)
+              </p>
+            </div>
+          </div>
+        )}
         <header className="flex h-16 shrink-0 items-center justify-between bg-[#075E54] px-4 text-white shadow-sm">
           <div className="flex items-center gap-3">
             <button
@@ -613,10 +715,11 @@ export default function ChatApp() {
 
           <div className="flex items-center gap-2">
             <div
-              className="hidden rounded-full bg-white/15 px-3 py-1 text-xs font-medium sm:block"
+              className="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium sm:px-3 sm:text-xs"
               title="Total tokens and estimated cost for this conversation"
             >
-              {(totals.inputTokens + totals.outputTokens).toLocaleString()} tok •{' '}
+              {(totals.inputTokens + totals.outputTokens).toLocaleString()}
+              <span className="hidden sm:inline"> tok</span> •{' '}
               {formatUsd(totals.costUsd)}
             </div>
             <Link
@@ -698,7 +801,7 @@ export default function ChatApp() {
                   <button
                     key={sample}
                     type="button"
-                    onClick={() => setInput(sample)}
+                    onClick={() => void sendMessageText(sample)}
                     className="rounded-full border border-[#d1d7db] bg-[#f8f9fa] px-3 py-1.5 text-xs text-[#111b21] transition hover:bg-[#e9edef]"
                   >
                     {sample}
@@ -756,9 +859,13 @@ export default function ChatApp() {
                         </div>
                       )}
 
-                      <p className="whitespace-pre-wrap leading-relaxed">
-                        {msg.content}
-                      </p>
+                      {isUser ? (
+                        <p className="whitespace-pre-wrap leading-relaxed">
+                          {msg.content}
+                        </p>
+                      ) : (
+                        renderFormattedContent(msg.content)
+                      )}
 
                       {/* Job Cards */}
                       {jobs.length > 0 && (
@@ -871,7 +978,7 @@ export default function ChatApp() {
                         <button
                           type="button"
                           onClick={() => void handleCopyAnswer(msg.id, msg.content)}
-                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-[#54656f] transition hover:bg-white/80"
+                          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] text-[#54656f] transition hover:bg-white/80 sm:px-2 sm:py-0.5"
                           title="Copy answer"
                         >
                           {copiedMsgId === msg.id ? (
@@ -890,7 +997,7 @@ export default function ChatApp() {
                           <button
                             type="button"
                             onClick={() => void handleFeedback(msg.id, 'happy')}
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition ${
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] transition sm:px-2 sm:py-0.5 ${
                               rating === 'happy'
                                 ? 'bg-emerald-100 text-emerald-800 font-semibold'
                                 : 'text-[#54656f] hover:bg-white/80'
@@ -903,7 +1010,7 @@ export default function ChatApp() {
                           <button
                             type="button"
                             onClick={() => void handleFeedback(msg.id, 'neutral')}
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition ${
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] transition sm:px-2 sm:py-0.5 ${
                               rating === 'neutral'
                                 ? 'bg-amber-100 text-amber-800 font-semibold'
                                 : 'text-[#54656f] hover:bg-white/80'
@@ -918,7 +1025,7 @@ export default function ChatApp() {
                             onClick={() =>
                               void handleFeedback(msg.id, 'not_happy')
                             }
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition ${
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] transition sm:px-2 sm:py-0.5 ${
                               rating === 'not_happy'
                                 ? 'bg-red-100 text-red-800 font-semibold'
                                 : 'text-[#54656f] hover:bg-white/80'
@@ -993,7 +1100,11 @@ export default function ChatApp() {
             ref={fileInputRef}
             type="file"
             accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            onChange={handleFileChange}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void uploadResumeFile(file);
+            }}
             className="hidden"
           />
           <button
@@ -1001,26 +1112,39 @@ export default function ChatApp() {
             onClick={() => fileInputRef.current?.click()}
             disabled={sending || uploadingResume}
             title="Upload resume (PDF or .docx, max 5 MB)"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#54656f] transition hover:bg-[#e9edef] disabled:opacity-40"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#54656f] transition hover:bg-[#e9edef] disabled:opacity-40"
             aria-label="Attach resume"
           >
             <Paperclip className="h-5 w-5" />
           </button>
 
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask a question about Alumnx..."
-            maxLength={4000}
-            disabled={sending || uploadingResume}
-            className="flex-1 rounded-full bg-white px-4 py-2.5 text-sm text-[#111b21] placeholder-[#667781] outline-none focus:ring-2 focus:ring-[#008069]/40 disabled:opacity-60"
-          />
+          <div className="relative flex-1">
+            <textarea
+              rows={1}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              placeholder="Ask about Alumnx or drop a resume..."
+              maxLength={4000}
+              disabled={sending || uploadingResume}
+              className="max-h-32 w-full resize-none rounded-2xl bg-white px-4 py-2.5 text-sm text-[#111b21] placeholder-[#667781] outline-none focus:ring-2 focus:ring-[#008069]/40 disabled:opacity-60"
+            />
+            {input.length >= 3500 && (
+              <span className="absolute right-3 bottom-1 text-[10px] text-[#667781]">
+                {input.length}/4000
+              </span>
+            )}
+          </div>
 
           <button
             type="submit"
             disabled={sending || uploadingResume || !input.trim()}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#008069] text-white transition hover:bg-[#016b58] disabled:opacity-40"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#008069] text-white transition hover:bg-[#016b58] disabled:opacity-40"
             aria-label="Send message"
           >
             <Send className="h-4 w-4" />

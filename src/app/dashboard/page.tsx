@@ -178,6 +178,7 @@ export default function DashboardPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [hideSeeded, setHideSeeded] = useState(false);
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -298,7 +299,7 @@ export default function DashboardPage() {
   return (
     <div className="min-h-screen bg-[#f4f6f8] text-[#111b21]">
       {/* Header */}
-      <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-[#075E54] px-6 py-4 text-white shadow-sm">
+      <header className="z-10 flex flex-wrap items-center justify-between gap-3 bg-[#075E54] px-4 py-3.5 text-white shadow-sm sm:px-6 sm:py-4 md:sticky md:top-0">
         <div className="flex items-center gap-3">
           <Link
             href="/"
@@ -308,7 +309,7 @@ export default function DashboardPage() {
             Back to Chat
           </Link>
           <div>
-            <h1 className="text-lg font-semibold">
+            <h1 className="text-base font-semibold sm:text-lg">
               Alumnx AI Assistant — Analytics Dashboard
             </h1>
             <p className="text-xs text-white/80">
@@ -317,8 +318,20 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        <button
+          type="button"
+          onClick={() => setShowMobileFilters((v) => !v)}
+          className="rounded-lg bg-white/15 px-3 py-1.5 text-xs font-medium sm:hidden"
+        >
+          {showMobileFilters ? 'Hide Filters' : 'Filters'}
+        </button>
+
         {/* Date Filter & Seeded Toggle */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div
+          className={`${
+            showMobileFilters ? 'flex' : 'hidden'
+          } w-full flex-wrap items-center gap-2 text-xs sm:flex sm:w-auto`}
+        >
           {(data?.kpis.seededCount ?? 0) > 0 && !hideSeeded && (
             <span className="rounded-full bg-amber-300/90 px-2.5 py-1 font-semibold text-[#075E54]">
               Seeded demo data ({data?.kpis.seededCount})
@@ -881,8 +894,16 @@ export default function DashboardPage() {
                       {data.recentConversations.map((c) => (
                         <tr
                           key={c.id}
+                          tabIndex={0}
+                          role="button"
                           onClick={() => void openDetail(c.id)}
-                          className="cursor-pointer transition hover:bg-[#f8f9fa]"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              void openDetail(c.id);
+                            }
+                          }}
+                          className="cursor-pointer transition hover:bg-[#f8f9fa] focus:bg-[#f0f2f5] focus:outline-none"
                         >
                           <td className="max-w-xs truncate py-2.5 pr-4 font-medium">
                             {c.sampleQuestion}
