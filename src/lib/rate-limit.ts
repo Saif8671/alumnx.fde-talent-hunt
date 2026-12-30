@@ -1,25 +1,54 @@
-const WINDOW_MS = 60_000;
-const MAX_REQUESTS_PER_WINDOW = 25;
+import { getSupabaseAdmin } from '@/lib/supabase/server';
 
-const requestLog = new Map<string, number[]>();
+export type RateLimitRoute = 'chat' | 'resume' | 'feedback';
+
+const ROUTE_LIMITS: Record<
+  RateLimitRoute,
+  { windowSeconds: number; maxCount: number }
+> = {
+  chat: { windowSeconds: 60, maxCount: 20 },
+  resume: { windowSeconds: 600, maxCount: 3 },
+  feedback: { windowSeconds: 60, maxCount: 60 },
+};
 
 export const MAX_MESSAGE_LENGTH = 4000;
 
-export function checkRateLimit(deviceId: string): { allowed: boolean; retryAfterSec?: number } {
-  const now = Date.now();
-  const timestamps = requestLog.get(deviceId) ?? [];
-  const recent = timestamps.filter((t) => now - t < WINDOW_MS);
+export async function checkRateLimit(
+  deviceId: string,
+  route: RateLimitRoute = 'chat'
+): Promise<{ allowed: boolean; retryAfterSec?: number }> {
+  const cfg = ROUTE_LIMITS[route] ?? ROUTE_LIMITS.chat;
 
-  if (recent.length >= MAX_REQUESTS_PER_WINDOW) {
-    const oldest = recent[0] ?? now;
-    const retryAfterSec = Math.max(1, Math.ceil((WINDOW_MS - (now - oldest)) / 1000));
-    requestLog.set(deviceId, recent);
-    return { allowed: false, retryAfterSec };
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase.rpc('increment_rate_limit', {
+      p_device_id: deviceId,
+      p_route: route,
+      p_window_seconds: cfg.windowSeconds,
+      p_max_count: cfg.maxCount,
+    });
+
+    if (error) {
+      console.warn('[RateLimit] Supabase RPC error, allowing request:', error.message);
+      return { allowed: true };
+    }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || typeof row.allowed !== 'boolean') {
+      return { allowed: true };
+    }
+
+    return {
+      allowed: row.allowed,
+      retryAfterSec: row.allowed ? undefined : Number(row.retry_after_sec ?? cfg.windowSeconds),
+    };
+  } catch (err) {
+    console.warn(
+      '[RateLimit] Fallback allow due to error:',
+      err instanceof Error ? err.message : String(err)
+    );
+    return { allowed: true };
   }
-
-  recent.push(now);
-  requestLog.set(deviceId, recent);
-  return { allowed: true };
 }
 
 const UUID_OR_DEVICE_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;

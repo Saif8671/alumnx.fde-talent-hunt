@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rate = checkRateLimit(body.deviceId);
+    const rate = await checkRateLimit(body.deviceId, 'resume');
     if (!rate.allowed) {
       return NextResponse.json(
         {

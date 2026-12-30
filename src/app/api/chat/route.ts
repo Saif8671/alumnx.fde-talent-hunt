@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rate = checkRateLimit(body.deviceId);
+    const rate = await checkRateLimit(body.deviceId, 'chat');
     if (!rate.allowed) {
       return NextResponse.json(
         {

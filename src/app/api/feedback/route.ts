@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
-import { isValidDeviceId, isValidUuid } from '@/lib/rate-limit';
+import { checkRateLimit, isValidDeviceId, isValidUuid } from '@/lib/rate-limit';
 
 const VALID_RATINGS = new Set(['happy', 'neutral', 'not_happy']);
 
@@ -21,6 +21,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: 'Valid deviceId, conversationId, and messageId are required.' },
         { status: 400 }
+      );
+    }
+
+    const rate = await checkRateLimit(body.deviceId, 'feedback');
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many requests. Please wait ${rate.retryAfterSec}s and try again.`,
+        },
+        { status: 429 }
       );
     }
 
