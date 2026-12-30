@@ -67,6 +67,60 @@ async function safeCallTool(
   return result;
 }
 
+function parseMarkdownJobs(text: string): RawJobListing[] {
+  const blocks = text.split(/\n(?=\d+\.\s+\*\*)/);
+  const jobs: RawJobListing[] = [];
+
+  for (const block of blocks) {
+    const headerMatch = block.match(
+      /^\d+\.\s+\*\*(.+?)\*\*(?:\s+at\s+([^\n]+))?/
+    );
+    if (!headerMatch) continue;
+
+    const title = headerMatch[1].trim();
+    const company = headerMatch[2]?.trim() || 'Alumnx Partner';
+    const locMatch = block.match(/Location:\s*([^|\n]+)/i);
+    const modeMatch = block.match(/Mode:\s*([^|\n]+)/i);
+    const expMatch = block.match(/Experience:\s*([^|\n]+)/i);
+    const skillsMatch = block.match(/Skills:\s*([^\n]+)/i);
+    const applyMatch = block.match(/Apply:\s*(https?:\/\/\S+)/i);
+
+    const location =
+      locMatch?.[1]?.trim() ?? modeMatch?.[1]?.trim() ?? 'Remote / Hybrid';
+    const url = applyMatch?.[1]?.trim() ?? '#';
+    const skills = skillsMatch?.[1]
+      ? skillsMatch[1]
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+    let experienceYears: number | null = null;
+    if (expMatch?.[1]) {
+      const expStr = expMatch[1].trim();
+      if (/fresher/i.test(expStr)) {
+        experienceYears = 0;
+      } else {
+        const numMatch = expStr.match(/(\d+(?:\.\d+)?)/);
+        if (numMatch) experienceYears = Number(numMatch[1]);
+      }
+    }
+
+    jobs.push({
+      id: url !== '#' ? url : `${company}-${title}-${jobs.length}`.toLowerCase(),
+      title,
+      company,
+      location,
+      url,
+      description: block.trim(),
+      skills,
+      experienceYears,
+    });
+  }
+
+  return jobs;
+}
+
 function parseToolResponseToJobs(result: unknown): RawJobListing[] {
   if (!result || typeof result !== 'object') return [];
   const resObj = result as {
@@ -75,9 +129,11 @@ function parseToolResponseToJobs(result: unknown): RawJobListing[] {
   };
 
   let payload: unknown = resObj.structuredContent;
+  let rawText = '';
   if (!payload && Array.isArray(resObj.content)) {
     const textPart = resObj.content.find((c) => c.type === 'text' && c.text);
     if (textPart?.text) {
+      rawText = textPart.text;
       try {
         payload = JSON.parse(textPart.text);
       } catch {
@@ -86,7 +142,9 @@ function parseToolResponseToJobs(result: unknown): RawJobListing[] {
     }
   }
 
-  if (!payload) return [];
+  if (!payload) {
+    return rawText ? parseMarkdownJobs(rawText) : [];
+  }
 
   const list = Array.isArray(payload)
     ? payload
@@ -102,14 +160,45 @@ function parseToolResponseToJobs(result: unknown): RawJobListing[] {
   return list
     .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
     .map((item, idx) => {
-      const title = String(item.title ?? item.job_title ?? item.role ?? 'Untitled Role');
-      const company = String(item.company ?? item.company_name ?? item.organization ?? 'Alumnx Partner');
-      const location = String(item.location ?? item.city ?? item.work_mode ?? 'Remote / Hybrid');
-      const url = String(item.url ?? item.link ?? item.apply_url ?? item.job_url ?? '#');
-      const description = String(
-        item.description ?? item.summary ?? item.requirements ?? ''
+      const title = String(
+        item.title ?? item.jobTitle ?? item.job_title ?? item.role ?? 'Untitled Role'
       );
-      const rawSkills = item.skills ?? item.required_skills ?? item.tags ?? [];
+      const company = String(
+        item.company ?? item.companyName ?? item.company_name ?? item.organization ?? 'Alumnx Partner'
+      );
+      const locRaw = item.location ?? item.city ?? item.workMode ?? item.work_mode;
+      const location = Array.isArray(locRaw)
+        ? locRaw
+            .map((l) =>
+              l && typeof l === 'object'
+                ? [
+                    (l as Record<string, unknown>).city,
+                    (l as Record<string, unknown>).country,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')
+                : String(l)
+            )
+            .filter(Boolean)
+            .join(' / ') || 'Remote / Hybrid'
+        : String(locRaw ?? 'Remote / Hybrid');
+      const applyLinks = Array.isArray(item.applyLinks)
+        ? (item.applyLinks as Array<{ url?: string }>)
+        : [];
+      const url = String(
+        item.url ??
+          item.link ??
+          item.applyLink ??
+          item.apply_url ??
+          item.job_url ??
+          applyLinks[0]?.url ??
+          '#'
+      );
+      const description = String(
+        item.description ?? item.jobContent ?? item.summary ?? item.requirements ?? ''
+      );
+      const rawSkills =
+        item.skills ?? item.requiredSkills ?? item.required_skills ?? item.tags ?? [];
       const skills = Array.isArray(rawSkills)
         ? rawSkills.map((s) => String(s).trim()).filter(Boolean)
         : typeof rawSkills === 'string'
@@ -119,14 +208,16 @@ function parseToolResponseToJobs(result: unknown): RawJobListing[] {
               .filter(Boolean)
           : [];
       const id = String(
-        item.id ?? item.job_id ?? `${company}-${title}-${idx}`.toLowerCase()
+        item.id ?? item._id ?? item.job_id ?? `${company}-${title}-${idx}`.toLowerCase()
       );
       const experienceYears =
         typeof item.years_of_experience === 'number'
           ? item.years_of_experience
-          : typeof item.min_experience === 'number'
-            ? item.min_experience
-            : null;
+          : typeof item.minExperience === 'number'
+            ? item.minExperience
+            : typeof item.min_experience === 'number'
+              ? item.min_experience
+              : null;
       const seniority =
         typeof item.seniority === 'string'
           ? item.seniority
@@ -208,6 +299,7 @@ export async function searchJobsViaMcp(
         .join('. ');
 
       const args = buildAdaptedArgs(resumeTool, {
+        resumeText: resumeSummaryText,
         resume_text: resumeSummaryText,
         resume: resumeSummaryText,
         summary: parsed.summary,
@@ -215,6 +307,7 @@ export async function searchJobsViaMcp(
         roles: parsed.roles,
         years_of_experience: parsed.years_of_experience ?? 0,
         query: resumeSummaryText,
+        topN: 15,
         limit: 15,
       });
 
@@ -247,6 +340,7 @@ export async function searchJobsViaMcp(
           q: kw,
           keywords: kw,
           search: kw,
+          topN: 10,
           limit: 10,
         });
         try {
