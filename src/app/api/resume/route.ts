@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 import { parseResumeFile } from '@/lib/resume/parser';
 import { searchJobsViaMcp } from '@/lib/mcp/jobs';
-import { deduplicateJobs, scoreAndRankJobs } from '@/lib/jobs/scoring';
+import {
+  buildFallbackJobReasons,
+  deduplicateJobs,
+  pickNextGapSkill,
+  scoreAndRankJobs,
+} from '@/lib/jobs/scoring';
 import { explainJobsAndSuggestPrograms } from '@/lib/gemini/resume-explain';
 import { isRateLimitOrQuotaError } from '@/lib/gemini/client';
 import { retrieveKbChunks } from '@/lib/kb/retrieve';
@@ -248,15 +253,8 @@ export async function POST(req: NextRequest) {
       );
     } catch {
       explainFailed = true;
-      const fallbackReasons: Record<string, string> = {};
-      for (const j of topJobs) {
-        fallbackReasons[j.id] =
-          j.missingSkills.length > 0
-            ? `Matches ${j.matchedSkills.slice(0, 3).join(', ') || 'your profile'}; missing ${j.missingSkills.slice(0, 2).join(', ')}.`
-            : `Strong match with your ${j.matchedSkills.slice(0, 3).join(', ') || 'background'}.`;
-      }
       explanation = {
-        reasonsByJobId: fallbackReasons,
+        reasonsByJobId: buildFallbackJobReasons(topJobs),
         programSuggestion: null,
         metrics: {
           model: parseMetrics.model,
@@ -273,8 +271,8 @@ export async function POST(req: NextRequest) {
       reason: explanation.reasonsByJobId[j.id] ?? '',
     }));
 
-    // Step 5: Pick most important missing skill from top job
-    const gapSkill = enrichedJobs[0]?.missingSkills[0] ?? null;
+    // Step 5: Pick most important missing skill across top ranked jobs
+    const gapSkill = pickNextGapSkill(enrichedJobs);
 
     let assistantContent = '';
     if (mcpError) {

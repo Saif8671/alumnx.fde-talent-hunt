@@ -151,7 +151,7 @@ export async function POST(req: NextRequest) {
         : null;
 
     if (pendingGapSkill) {
-      const gapMatch = matchGapSkillReply(rawMessage);
+      const gapMatch = matchGapSkillReply(rawMessage, pendingGapSkill);
       if (gapMatch !== null) {
         const result = await processSkillConfirmation({
           deviceId: body.deviceId,

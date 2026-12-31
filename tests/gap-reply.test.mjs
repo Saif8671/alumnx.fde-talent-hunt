@@ -43,3 +43,10 @@ test('matchGapSkillReply handles 26 affirmative, negative, and tricky phrases', 
     );
   }
 });
+
+test('matchGapSkillReply matches replies naming the pending gap skill', () => {
+  assert.equal(matchGapSkillReply('Yes, I have used Docker', 'Docker'), 'yes');
+  assert.equal(matchGapSkillReply('I have used Next.js', 'Next.js'), 'yes');
+  assert.equal(matchGapSkillReply("No, I haven't used Docker", 'Docker'), 'no');
+  assert.equal(matchGapSkillReply('Yes, I have used Python', 'Docker'), null);
+});

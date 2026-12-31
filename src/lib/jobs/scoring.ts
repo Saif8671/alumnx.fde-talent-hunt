@@ -184,3 +184,38 @@ export function scoreAndRankJobs(
 
   return scored.sort((a, b) => b.fitScore - a.fitScore).slice(0, 5);
 }
+
+/**
+ * Pick the highest-priority missing skill across ranked jobs, skipping any
+ * skills already excluded (e.g. rejected or self-reported).
+ */
+export function pickNextGapSkill(
+  jobs: ScoredJob[],
+  excludedSkills: string[] = []
+): string | null {
+  const excluded = new Set(excludedSkills.map(normalizeSkill));
+  for (const job of jobs) {
+    for (const skill of job.missingSkills) {
+      if (!excluded.has(normalizeSkill(skill))) {
+        return skill;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Deterministic fallback reasons when the LLM explanation call fails.
+ */
+export function buildFallbackJobReasons(
+  jobs: ScoredJob[]
+): Record<string, string> {
+  const reasons: Record<string, string> = {};
+  for (const j of jobs) {
+    reasons[j.id] =
+      j.missingSkills.length > 0
+        ? `Matches ${j.matchedSkills.slice(0, 3).join(', ') || 'your profile'}; missing ${j.missingSkills.slice(0, 2).join(', ')}.`
+        : `Strong match with your ${j.matchedSkills.slice(0, 3).join(', ') || 'background'}.`;
+  }
+  return reasons;
+}

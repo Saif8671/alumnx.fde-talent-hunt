@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { scoreAndRankJobs } from '../src/lib/jobs/scoring.ts';
+import { pickNextGapSkill, scoreAndRankJobs } from '../src/lib/jobs/scoring.ts';
 
 test('scoreAndRankJobs differentiates roles and populates missingSkills when job.skills is empty', () => {
   const parsed = {
@@ -43,4 +43,44 @@ test('scoreAndRankJobs differentiates roles and populates missingSkills when job
   // Confirming LangGraph as self-reported should raise j1 score
   const reranked = scoreAndRankJobs(jobs, parsed, ['LangGraph']);
   assert.ok(reranked[0].fitScore > ranked[0].fitScore, 'Self-reported LangGraph should increase fitScore');
+});
+
+test('pickNextGapSkill falls back to lower-ranked jobs when top job has no missing skills', () => {
+  const parsed = {
+    skills: ['Python', 'RAG', 'LangGraph', 'Docker', 'SQL'],
+    years_of_experience: 4,
+    education: ['B.Tech CS'],
+    domains: ['AI'],
+    roles: ['AI Engineer'],
+    summary: 'AI engineer.',
+  };
+
+  const jobs = [
+    {
+      id: 'j1',
+      title: 'AI Engineer',
+      company: 'Alumnx Partner',
+      location: 'Remote',
+      url: 'https://alumnx.com/jobs/1',
+      description: 'Python, RAG, LangGraph, Docker, SQL',
+      skills: ['Python', 'RAG', 'LangGraph', 'Docker', 'SQL'],
+      experienceYears: 2,
+    },
+    {
+      id: 'j2',
+      title: 'ML Platform Engineer',
+      company: 'Alumnx Partner',
+      location: 'Remote',
+      url: 'https://alumnx.com/jobs/2',
+      description: 'Kubernetes and PyTorch',
+      skills: ['Python', 'Kubernetes', 'PyTorch'],
+      experienceYears: 2,
+    },
+  ];
+
+  const ranked = scoreAndRankJobs(jobs, parsed, []);
+  assert.equal(ranked[0].missingSkills.length, 0);
+  assert.equal(pickNextGapSkill(ranked), 'Kubernetes');
+  assert.equal(pickNextGapSkill(ranked, ['Kubernetes']), 'PyTorch');
+  assert.equal(pickNextGapSkill(ranked, ['Kubernetes', 'PyTorch']), null);
 });

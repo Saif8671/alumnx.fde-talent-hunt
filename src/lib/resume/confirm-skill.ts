@@ -1,8 +1,15 @@
 import { getSupabaseAdmin } from '@/lib/supabase/server';
-import { scoreAndRankJobs } from '@/lib/jobs/scoring';
+import {
+  buildFallbackJobReasons,
+  pickNextGapSkill,
+  scoreAndRankJobs,
+} from '@/lib/jobs/scoring';
 import { explainJobsAndSuggestPrograms } from '@/lib/gemini/resume-explain';
 import { retrieveKbChunks } from '@/lib/kb/retrieve';
-import { KB_SIMILARITY_THRESHOLD } from '@/lib/config/pricing';
+import {
+  GENERATION_MODEL,
+  KB_SIMILARITY_THRESHOLD,
+} from '@/lib/config/pricing';
 import type { RawJobListing } from '@/lib/mcp/jobs';
 import type { ParsedResume } from '@/lib/resume/parser';
 import { sumUsageEvents } from '@/lib/usage/totals';
@@ -151,11 +158,7 @@ export async function processSkillConfirmation(input: ConfirmSkillInput) {
       parsedProfile,
       updatedSelfReported
     );
-    const rejectedSet = new Set(rejectedSkills.map((s) => s.toLowerCase()));
-    const nextGapSkill =
-      currentRanked[0]?.missingSkills.find(
-        (s) => !rejectedSet.has(s.toLowerCase())
-      ) ?? null;
+    const nextGapSkill = pickNextGapSkill(currentRanked, rejectedSkills);
 
     const lines = [
       `Got it — we will keep ${input.skill} marked as a skill gap.`,
@@ -222,22 +225,33 @@ export async function processSkillConfirmation(input: ConfirmSkillInput) {
     updatedSelfReported
   );
 
-  const explanation = await explainJobsAndSuggestPrograms(
-    reRanked,
-    parsedProfile,
-    updatedSelfReported
-  );
+  let explanation: Awaited<ReturnType<typeof explainJobsAndSuggestPrograms>>;
+  try {
+    explanation = await explainJobsAndSuggestPrograms(
+      reRanked,
+      parsedProfile,
+      updatedSelfReported
+    );
+  } catch {
+    explanation = {
+      reasonsByJobId: buildFallbackJobReasons(reRanked),
+      programSuggestion: null,
+      metrics: {
+        model: GENERATION_MODEL,
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+        latencyMs: 0,
+      },
+    };
+  }
 
   const enrichedJobs = reRanked.map((j) => ({
     ...j,
     reason: explanation.reasonsByJobId[j.id] ?? '',
   }));
 
-  const rejectedSet = new Set(rejectedSkills.map((s) => s.toLowerCase()));
-  const nextGapSkill =
-    enrichedJobs[0]?.missingSkills.find(
-      (s) => !rejectedSet.has(s.toLowerCase())
-    ) ?? null;
+  const nextGapSkill = pickNextGapSkill(enrichedJobs, rejectedSkills);
 
   const lines = [
     `Added "${input.skill}" as a self-reported skill and updated your job ranking:`,
