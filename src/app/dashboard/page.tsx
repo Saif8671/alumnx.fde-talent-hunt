@@ -333,10 +333,6 @@ export default function DashboardPage() {
             <ArrowLeft className="h-4 w-4" />
             <span className="hidden sm:inline">Back to Chat</span>
           </Link>
-          <div className="hidden h-9 shrink-0 items-center justify-center rounded-lg bg-[#111b21] px-2.5 text-[11px] font-bold tracking-tight text-white ring-1 ring-orange-400/60 sm:flex">
-            <span>Alumnx</span>
-            <span className="ml-1 text-orange-400">AI</span>
-          </div>
           <div className="min-w-0">
             <h1 className="truncate text-sm font-semibold sm:text-base">
               Alumnx AI Labs Assistant — Analytics Dashboard

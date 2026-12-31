@@ -736,10 +736,6 @@ export default function ChatApp() {
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="flex h-10 shrink-0 items-center justify-center rounded-lg bg-[#111b21] px-2.5 text-[11px] font-bold tracking-tight text-white ring-1 ring-orange-400/60">
-              <span>Alumnx</span>
-              <span className="ml-1 text-orange-400">AI</span>
-            </div>
             <div className="min-w-0">
               <h1 className="truncate text-sm font-semibold leading-tight sm:text-base">
                 Alumnx AI Labs Assistant
