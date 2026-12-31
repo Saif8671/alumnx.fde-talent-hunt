@@ -1,106 +1,79 @@
 # Alumnx AI Labs Assistant
 
-An AI assistant for Alumnx AI Labs that answers questions from a Supabase `pgvector` knowledge base, parses resumes, matches candidates with jobs through the Alumnx Jobs MCP server, and provides a protected usage dashboard.
+> An AI-powered assistant for Alumnx AI Labs that answers questions from a Supabase `pgvector` knowledge base, parses resumes in memory, matches candidates with jobs via the Alumnx Jobs MCP server, and provides a protected usage analytics dashboard.
+
+![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-86.7%25-3178C6?logo=typescript&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-pgvector-3FCF8E?logo=supabase&logoColor=white)
+![Google Gemini](https://img.shields.io/badge/Google_Gemini-API-4285F4?logo=google&logoColor=white)
+
+**Live Demo:** [aluminix-hazel.vercel.app](https://aluminix-hazel.vercel.app)
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Features](#features)
+- [Tech Stack](#tech-stack)
+- [Architecture](#architecture)
+- [Project Structure](#project-structure)
+
+---
+
+## Overview
+
+**Alumnx AI Labs Assistant** combines Retrieval-Augmented Generation (RAG), stateless resume analysis, and Model Context Protocol (MCP) job matching into a single Next.js application. Built with security and observability in mind, it includes device isolation, rate limiting, PII redaction, prompt-injection safeguards, and an admin-protected analytics dashboard.
+
+---
 
 ## Features
 
-- Knowledge-base chat with retrieval, source chips, follow-up rewriting, and out-of-scope refusal.
-- In-memory PDF/DOCX resume parsing and deterministic job scoring.
-- MCP job search with `post_job` blocked in application code.
-- Admin dashboard for usage, cost, feedback, sentiment, retrieval health, and conversions.
-- Device isolation, rate limits, PII redaction, and prompt-injection safeguards.
+- **Knowledge-Base Chat (RAG):** Answers questions grounded in a Supabase `pgvector` knowledge base with retrieval, source chips, follow-up rewriting, and out-of-scope refusal.
+- **In-Memory Resume Parsing:** Processes uploaded PDF and DOCX resumes completely in memory (no raw resume files persisted) and applies deterministic job scoring.
+- **MCP Job Search Integration:** Connects to the Alumnx Jobs MCP server to match candidates with open roles, with `post_job` explicitly blocked in application code.
+- **Protected Admin Dashboard:** Tracks usage, API costs, user feedback, sentiment, retrieval health, and conversions at `/dashboard`.
+- **Security & Safeguards:** Enforces device isolation, rate limits, regex-based PII redaction, and prompt-injection protection.
 
-## Tech stack
+---
 
-Next.js 16 App Router, React 19, TypeScript, Tailwind CSS 4, Google Gemini, Supabase Postgres with `pgvector`, the Model Context Protocol SDK, and Recharts.
+## Tech Stack
 
-## Repository layout
+| Layer | Technologies |
+| :--- | :--- |
+| **Framework** | Next.js 16 (App Router), React 19, TypeScript |
+| **Styling & Charts** | Tailwind CSS 4, Recharts |
+| **AI & Retrieval** | Google Gemini API, Supabase Postgres (`pgvector`) |
+| **Integrations** | Model Context Protocol (MCP) SDK |
+
+---
+
+## Architecture
+
+1. **Client & API Layer:** The browser UI communicates with route handlers under `src/app/api/`.
+2. **RAG Chat Pipeline:** Incoming questions are embedded, matched against the top five `kb_chunks` in Supabase `pgvector`, and sent with only the selected context to Google Gemini.
+3. **Resume & Job Matching:** Uploaded PDF/DOCX resumes are parsed in memory to extract structured candidate data. The app queries the Alumnx Jobs MCP server and ranks matches deterministically via `src/lib/jobs/scoring.ts`.
+4. **Data & Pricing:** Supabase stores structured application data and usage metrics (never raw resume files). Model pricing constants and the manual USD-to-INR conversion rate live in `src/lib/config/pricing.ts`.
+
+---
+
+## Project Structure
 
 ```text
-src/app/                 Pages and API route handlers
-src/components/          Client-facing React components
-src/lib/                 Server-side domain modules and integrations
-scripts/                 Knowledge-base ingestion and demo-data seeding
-tests/                   Node test-runner tests
-supabase/migrations/     Ordered database migrations
-public/                  Static assets
-docs/audits/             Audit and review records
-docs/project/            Submission, test, and project-state notes
-docs/media/              Presentation and voice scripts
-knowledge-base.md        Source content for ingestion
-```
-
-## Prerequisites
-
-- Node.js 20 or newer
-- npm
-- A Supabase project with the `pgvector` extension available
-- Gemini API access
-- Access to the Alumnx Jobs MCP endpoint
-
-## Setup
-
-1. Install dependencies:
-
-   ```bash
-   npm install
-   ```
-
-2. Copy `.env.example` to `.env.local` and fill in the values:
-
-   ```text
-   GEMINI_API_KEY=
-   ALUMNX_MCP_URL=
-   SUPABASE_URL=
-   SUPABASE_SERVICE_ROLE_KEY=
-   DASHBOARD_ADMIN_KEY=
-   ```
-
-   Never commit `.env`, `.env.local`, API keys, service-role keys, or credentials.
-
-3. Apply the migrations in `supabase/migrations/` in numeric order using the Supabase SQL Editor.
-
-4. Ingest the knowledge base. This requires the Gemini and Supabase variables:
-
-   ```bash
-   node --env-file=.env.local scripts/ingest-kb.mjs
-   ```
-
-   Use `node scripts/ingest-kb.mjs --dry-run` to validate chunking without external services.
-
-5. Optionally seed demo conversations:
-
-   ```bash
-   node --env-file=.env.local scripts/seed.mjs
-   ```
-
-## Run and verify
-
-```bash
-npm run dev
-npm test
-npm run lint
-npm run type-check
-npm run build
-```
-
-The application is available at `http://localhost:3000`; the dashboard is at `/dashboard` and requires `DASHBOARD_ADMIN_KEY`.
-
-## Architecture notes
-
-The browser UI calls route handlers under `src/app/api/`. Chat retrieval embeds the question, searches the top five `kb_chunks`, and sends only the selected context to Gemini. Resume processing keeps uploaded files in memory, extracts structured candidate data, queries the MCP server, and ranks results in `src/lib/jobs/scoring.ts`. Supabase stores structured application data and usage metrics; raw resume files are not persisted.
-
-Pricing constants and the manual USD-to-INR conversion rate are defined in `src/lib/config/pricing.ts`. The ingestion strategy and security rationale are documented in [`docs/project/PROJECT_STATE.md`](docs/project/PROJECT_STATE.md) and [`docs/audits/FDE_AUDIT.md`](docs/audits/FDE_AUDIT.md).
-
-## Deployment
-
-The production deployment is currently documented at <https://aluminix-hazel.vercel.app>. Configure all environment variables in the deployment provider before running the health check at `/api/health`.
-
-## Known limitations
-
-- Gemini free-tier bursts can return HTTP 429 responses.
-- The USD-to-INR exchange rate is a manually maintained estimate.
-- Resumes are stateless and must be uploaded again for reprocessing.
-- Regex-based PII redaction may not catch unusual formatting.
-
-Additional historical test evidence and submission notes are in [`docs/project/TESTS.md`](docs/project/TESTS.md) and [`docs/project/SUBMISSION.md`](docs/project/SUBMISSION.md).
+aluminix/
+├── src/
+│   ├── app/                  # Next.js pages and API route handlers
+│   ├── components/           # Client-facing React components
+│   └── lib/                  # Server-side domain modules, pricing, scoring & integrations
+├── scripts/                  # Knowledge-base ingestion and demo-data seeding
+├── supabase/
+│   └── migrations/           # Ordered SQL database migrations
+├── tests/                    # Node test-runner test suite
+├── public/                   # Static assets
+├── docs/
+│   ├── audits/               # Audit and review records (e.g., FDE_AUDIT.md)
+│   ├── project/              # Submission, test, and project-state notes
+│   └── media/                # Presentation and voice scripts
+└── knowledge-base.md         # Source content for ingestion
