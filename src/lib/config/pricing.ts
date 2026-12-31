@@ -27,6 +27,17 @@ export const RESUME_MODEL = GENERATION_MODEL;
 export const SENTIMENT_MODEL = GENERATION_MODEL;
 
 /**
+ * Approximate INR per 1 USD exchange rate.
+ * Estimate only — must be updated by hand when exchange rates change (no external API call).
+ */
+export const USD_TO_INR_RATE = 85;
+
+/**
+ * Customer Gemini credit budget in INR (Rs 50 initial, Rs 50 post-evaluation).
+ */
+export const DEFAULT_CREDIT_INR = 50;
+
+/**
  * Pricing per 1,000,000 tokens in USD.
  * Update this single table when model pricing changes.
  */
@@ -61,4 +72,26 @@ export function calculateCostUsd(
   const outputCost =
     (Math.max(0, outputTokens) / 1_000_000) * pricing.outputPerMillionUsd;
   return Number((inputCost + outputCost).toFixed(8));
+}
+
+export function usdToInr(costUsd: number): number {
+  return Math.max(0, costUsd) * USD_TO_INR_RATE;
+}
+
+export function formatInr(costUsd: number): string {
+  const inr = usdToInr(costUsd);
+  if (inr <= 0) return 'Rs 0.00';
+  if (inr < 0.01) return `Rs ${inr.toFixed(4)}`;
+  return `Rs ${inr.toFixed(2)}`;
+}
+
+export function formatUsdSmall(costUsd: number): string {
+  if (costUsd <= 0) return '$0.0000';
+  if (costUsd < 0.001) return `$${costUsd.toFixed(6)}`;
+  if (costUsd < 0.01) return `$${costUsd.toFixed(5)}`;
+  return `$${costUsd.toFixed(4)}`;
+}
+
+export function formatCostInrUsd(costUsd: number): string {
+  return `${formatInr(costUsd)} (${formatUsdSmall(costUsd)})`;
 }

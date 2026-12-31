@@ -20,6 +20,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { formatInr, formatUsdSmall } from '@/lib/config/pricing';
 
 interface ConversationItem {
   id: string;
@@ -98,12 +99,6 @@ function formatTime(iso: string): string {
   } catch {
     return '';
   }
-}
-
-function formatUsd(cost: number): string {
-  if (cost <= 0) return '$0.0000';
-  if (cost < 0.01) return `$${cost.toFixed(6)}`;
-  return `$${cost.toFixed(4)}`;
 }
 
 function renderInlineBold(text: string): React.ReactNode[] {
@@ -752,7 +747,10 @@ export default function ChatApp() {
             >
               {(displayTotals.inputTokens + displayTotals.outputTokens).toLocaleString()}
               <span className="hidden sm:inline"> tok</span> •{' '}
-              {formatUsd(displayTotals.costUsd)}
+              {formatInr(displayTotals.costUsd)}{' '}
+              <span className="hidden text-[10px] opacity-80 sm:inline">
+                ({formatUsdSmall(displayTotals.costUsd)})
+              </span>
             </div>
           </div>
         </header>
@@ -1092,7 +1090,10 @@ export default function ChatApp() {
                                 {(
                                   usage.inputTokens + usage.outputTokens
                                 ).toLocaleString()}{' '}
-                                tokens • {formatUsd(usage.costUsd)}
+                                tokens • {formatInr(usage.costUsd)}{' '}
+                                <span className="text-[10px] opacity-75">
+                                  ({formatUsdSmall(usage.costUsd)})
+                                </span>
                               </span>
                               {isExpanded ? (
                                 <ChevronUp className="h-3 w-3" />

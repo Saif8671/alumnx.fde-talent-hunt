@@ -79,7 +79,7 @@ A WhatsApp-style AI assistant built for **Alumnx AI Labs** (Hyderabad) for the A
 
 ## Measured / Estimated Cost of One Query by Stage
 
-All model names and rates live in `src/lib/config/pricing.ts`:
+All model names, rates, the manual INR exchange rate (`USD_TO_INR_RATE = 85`, an estimate updated by hand without external rate APIs), and the customer credit budget (`DEFAULT_CREDIT_INR = 50`) live in `src/lib/config/pricing.ts`. Costs are stored in USD in Supabase and converted to INR (`Rs`) with USD alongside when displayed in the UI and CSV exports:
 - `gemini-3.1-flash-lite`: \$0.10 / 1M input tokens, \$0.40 / 1M output tokens
 - `gemini-embedding-001` (768-d): \$0.15 / 1M input tokens
 

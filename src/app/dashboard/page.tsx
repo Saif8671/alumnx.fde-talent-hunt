@@ -30,6 +30,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import {
+  DEFAULT_CREDIT_INR,
+  formatCostInrUsd,
+  formatInr,
+  formatUsdSmall,
+  usdToInr,
+} from '@/lib/config/pricing';
 
 interface DashboardData {
   kpis: {
@@ -126,12 +133,6 @@ const SENTIMENT_COLORS: Record<string, string> = {
   not_happy: '#ef4444',
 };
 
-function formatUsd(val: number): string {
-  if (val <= 0) return '$0.0000';
-  if (val < 0.01) return `$${val.toFixed(6)}`;
-  return `$${val.toFixed(4)}`;
-}
-
 function escapeCsvCell(val: string | number): string {
   const s = String(val).replace(/"/g, '""');
   return `"${s}"`;
@@ -139,8 +140,32 @@ function escapeCsvCell(val: string | number): string {
 
 function downloadInsightsCsv(data: DashboardData) {
   const rows: string[] = [
-    ['Section', 'Item', 'Category / Count', 'Date'].map(escapeCsvCell).join(','),
+    ['Section', 'Item', 'Category / Value', 'Date'].map(escapeCsvCell).join(','),
+    [
+      'Cost Summary',
+      'Total Estimated Cost',
+      formatCostInrUsd(data.kpis.estimatedCostUsd),
+      '',
+    ]
+      .map(escapeCsvCell)
+      .join(','),
   ];
+
+  for (const st of data.costByStage) {
+    rows.push(
+      ['Cost by Stage', st.stage, formatCostInrUsd(st.costUsd), '']
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+
+  for (const rc of data.recentConversations) {
+    rows.push(
+      ['Conversation Cost', rc.sampleQuestion, formatCostInrUsd(rc.costUsd), rc.createdAt]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
 
   for (const uq of data.unansweredQuestions) {
     rows.push(
@@ -481,7 +506,10 @@ export default function DashboardPage() {
                   <Coins className="h-4 w-4 text-[#008069]" />
                 </div>
                 <div className="mt-2 text-2xl font-bold">
-                  {formatUsd(data.kpis.estimatedCostUsd)}
+                  {formatInr(data.kpis.estimatedCostUsd)}
+                </div>
+                <div className="mt-0.5 text-xs text-[#667781]">
+                  about {formatUsdSmall(data.kpis.estimatedCostUsd)}
                 </div>
                 {data.kpis.hasEstimatedUsage && (
                   <div className="mt-1 text-[11px] text-[#667781]">
@@ -490,6 +518,31 @@ export default function DashboardPage() {
                 )}
               </div>
             </section>
+
+            {/* Credit Used Panel */}
+            {(() => {
+              const spentInr = usdToInr(data.kpis.estimatedCostUsd);
+              const pct = Math.min(100, (spentInr / DEFAULT_CREDIT_INR) * 100);
+              return (
+                <section className="rounded-xl border border-[#e9edef] bg-white p-4 shadow-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#111b21]">
+                      Credit used
+                    </span>
+                    <span className="font-medium text-[#075E54]">
+                      {formatInr(data.kpis.estimatedCostUsd)} / Rs{' '}
+                      {DEFAULT_CREDIT_INR} ({pct.toFixed(2)}%)
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#e9edef]">
+                    <div
+                      className="h-full rounded-full bg-[#008069] transition-all"
+                      style={{ width: `${Math.max(pct, spentInr > 0 ? 1 : 0)}%` }}
+                    />
+                  </div>
+                </section>
+              );
+            })()}
 
             {/* Outcome Funnel & Retention */}
             {data.outcomes && (
@@ -681,7 +734,12 @@ export default function DashboardPage() {
                 ) : (
                   <div className="h-64">
                     <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={data.dailyTrend}>
+                      <LineChart
+                        data={data.dailyTrend.map((d) => ({
+                          ...d,
+                          costInr: Number(usdToInr(d.costUsd).toFixed(4)),
+                        }))}
+                      >
                         <CartesianGrid strokeDasharray="3 3" />
                         <XAxis dataKey="date" tick={{ fontSize: 11 }} />
                         <YAxis yAxisId="left" tick={{ fontSize: 11 }} />
@@ -690,7 +748,15 @@ export default function DashboardPage() {
                           orientation="right"
                           tick={{ fontSize: 11 }}
                         />
-                        <Tooltip />
+                        <Tooltip
+                          formatter={(value, name) => {
+                            if (name === 'Cost (Rs)') {
+                              const inr = Number(value ?? 0);
+                              return [`Rs ${inr.toFixed(4)}`, name];
+                            }
+                            return [value, name];
+                          }}
+                        />
                         <Legend />
                         <Line
                           yAxisId="left"
@@ -703,8 +769,8 @@ export default function DashboardPage() {
                         <Line
                           yAxisId="right"
                           type="monotone"
-                          dataKey="costUsd"
-                          name="Cost (USD)"
+                          dataKey="costInr"
+                          name="Cost (Rs)"
                           stroke="#0284c7"
                           strokeWidth={2}
                         />
@@ -723,14 +789,26 @@ export default function DashboardPage() {
                 ) : (
                   <div className="h-64">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={data.costByStage}>
+                      <BarChart
+                        data={data.costByStage.map((s) => ({
+                          ...s,
+                          costInr: Number(usdToInr(s.costUsd).toFixed(4)),
+                        }))}
+                      >
                         <CartesianGrid strokeDasharray="3 3" />
                         <XAxis dataKey="stage" tick={{ fontSize: 11 }} />
                         <YAxis tick={{ fontSize: 11 }} />
-                        <Tooltip />
+                        <Tooltip
+                          formatter={(_val, _name, item) => {
+                            const usd = Number(
+                              (item?.payload as { costUsd?: number })?.costUsd ?? 0
+                            );
+                            return [formatCostInrUsd(usd), 'Cost'];
+                          }}
+                        />
                         <Bar
-                          dataKey="costUsd"
-                          name="Cost (USD)"
+                          dataKey="costInr"
+                          name="Cost (Rs)"
                           fill="#075E54"
                           radius={[4, 4, 0, 0]}
                         />
@@ -936,7 +1014,10 @@ export default function DashboardPage() {
                             {c.outputTokens.toLocaleString()}
                           </td>
                           <td className="py-2.5 font-mono">
-                            {formatUsd(c.costUsd)}
+                            <span>{formatInr(c.costUsd)}</span>{' '}
+                            <span className="text-[10px] text-[#667781]">
+                              ({formatUsdSmall(c.costUsd)})
+                            </span>
                           </td>
                         </tr>
                       ))}
@@ -1029,7 +1110,10 @@ export default function DashboardPage() {
                                 {ev.latency_ms}ms
                               </td>
                               <td className="py-1.5 font-mono">
-                                {formatUsd(Number(ev.cost_usd))}
+                                <span>{formatInr(Number(ev.cost_usd))}</span>{' '}
+                                <span className="text-[10px] text-[#667781]">
+                                  ({formatUsdSmall(Number(ev.cost_usd))})
+                                </span>
                               </td>
                             </tr>
                           ))}
