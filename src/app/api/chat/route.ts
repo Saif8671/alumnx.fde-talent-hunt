@@ -35,6 +35,9 @@ export const maxDuration = 60;
 const GREETING_REGEX =
   /^(hi|hello|hey|hii+|hola|namaste|good\s+(morning|afternoon|evening)|thanks|thank\s+you|thx)[!.\s]*$/i;
 
+const PROMPT_INJECTION_REGEX =
+  /\b(ignore\s+(all\s+)?(previous|prior)\s+(rules|instructions)|system\s+prompt|developer\s+mode|jailbreak|pretend\s+you\s+are|you\s+are\s+now\s+dan)\b/i;
+
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
@@ -256,13 +259,17 @@ export async function POST(req: NextRequest) {
       KB_TOP_K
     );
 
+    const isInjectionAttempt = PROMPT_INJECTION_REGEX.test(rawMessage);
     let replyText = MISSING_KB_RESPONSE;
     let answerMetrics: ModelCallMetrics | null = null;
     let chunkIds = retrieval.chunks.map((c) => c.id);
+    let effectiveNearMiss = retrieval.isNearMiss && !isInjectionAttempt;
     let sections =
       retrieval.passedThreshold && retrieval.chunks.length > 0
         ? selectSourceSections(retrieval.chunks)
-        : retrieval.nearMissSections.slice(0, 3);
+        : effectiveNearMiss
+          ? retrieval.nearMissSections.slice(0, 3)
+          : [];
 
     // 3. Only call answer model if best similarity >= threshold; degrade gracefully on near-miss
     if (retrieval.passedThreshold && retrieval.chunks.length > 0) {
@@ -273,7 +280,7 @@ export async function POST(req: NextRequest) {
       );
       replyText = reply.text;
       answerMetrics = reply.metrics;
-    } else if (retrieval.isNearMiss && retrieval.nearMissSections.length > 0) {
+    } else if (effectiveNearMiss && retrieval.nearMissSections.length > 0) {
       replyText = `${MISSING_KB_RESPONSE} I'm not certain, but the closest section(s) are: ${retrieval.nearMissSections.join(', ')}. Try rephrasing your question or reach out to support@alumnx.com.`;
     }
 
@@ -282,10 +289,11 @@ export async function POST(req: NextRequest) {
       replyText
         .toLowerCase()
         .includes('could not find that in the alumnx knowledge base') &&
-      !retrieval.isNearMiss;
+      !effectiveNearMiss;
     if (isKbRefusal) {
       sections = [];
       chunkIds = [];
+      effectiveNearMiss = false;
     }
 
     // Save assistant message with chunkIds & bestSimilarity in metadata
@@ -300,7 +308,7 @@ export async function POST(req: NextRequest) {
           chunkIds,
           sections,
           bestSimilarity: retrieval.bestSimilarity,
-          isNearMiss: retrieval.isNearMiss,
+          isNearMiss: effectiveNearMiss,
         },
       })
       .select('id, role, content, kind, metadata, created_at')
