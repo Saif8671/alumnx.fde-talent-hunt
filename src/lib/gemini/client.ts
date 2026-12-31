@@ -9,21 +9,63 @@ import {
   MISSING_KB_RESPONSE,
 } from '@/lib/kb/loader';
 
+const FDE_PROXY_BASE_URL = 'https://fde-talent-hunt-geminikeys.onrender.com';
+
 let cachedAi: GoogleGenAI | null = null;
+let cachedFallbackAi: GoogleGenAI | null = null;
 let resolvedGenerationModel: string | null = null;
+
+function createGeminiClient(apiKey: string, explicitBaseUrl?: string): GoogleGenAI {
+  const baseUrl =
+    explicitBaseUrl?.trim() ||
+    (apiKey.startsWith('sk-') ? FDE_PROXY_BASE_URL : undefined);
+  return baseUrl
+    ? new GoogleGenAI({ apiKey, httpOptions: { baseUrl } })
+    : new GoogleGenAI({ apiKey });
+}
 
 export function getGeminiClient(): GoogleGenAI {
   if (cachedAi) return cachedAi;
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error(
       'AI service is not configured. Please set GEMINI_API_KEY.'
     );
   }
 
-  cachedAi = new GoogleGenAI({ apiKey });
+  cachedAi = createGeminiClient(apiKey, process.env.GEMINI_BASE_URL);
   return cachedAi;
+}
+
+export function getFallbackGeminiClient(): GoogleGenAI | null {
+  if (cachedFallbackAi) return cachedFallbackAi;
+
+  const fallbackKey = process.env.GEMINI_FALLBACK_API_KEY?.trim();
+  if (!fallbackKey) return null;
+
+  cachedFallbackAi = createGeminiClient(
+    fallbackKey,
+    process.env.GEMINI_FALLBACK_BASE_URL
+  );
+  return cachedFallbackAi;
+}
+
+function shouldFallbackToSecondaryKey(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    isRateLimitOrQuotaError(err) ||
+    msg.includes('401') ||
+    msg.includes('403') ||
+    msg.includes('500') ||
+    msg.includes('502') ||
+    msg.includes('503') ||
+    msg.includes('api key not valid') ||
+    msg.includes('unauthenticated') ||
+    msg.includes('budget') ||
+    msg.includes('unsupported') ||
+    msg.includes('fetch failed')
+  );
 }
 
 async function resolveFlashLiteModel(ai: GoogleGenAI): Promise<string> {
@@ -49,13 +91,15 @@ async function resolveFlashLiteModel(ai: GoogleGenAI): Promise<string> {
   return resolvedGenerationModel;
 }
 
-export async function generateContentWithFallback(params: {
-  contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
-  systemInstruction?: string;
-  responseMimeType?: string;
-  temperature?: number;
-}) {
-  const ai = getGeminiClient();
+async function runGenerateWithModelFallback(
+  ai: GoogleGenAI,
+  params: {
+    contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
+    systemInstruction?: string;
+    responseMimeType?: string;
+    temperature?: number;
+  }
+) {
   const primaryModel = resolvedGenerationModel ?? GENERATION_MODEL;
   const startedAt = Date.now();
 
@@ -100,6 +144,41 @@ export async function generateContentWithFallback(params: {
         model: fallbackModel,
         latencyMs: Date.now() - retryStart,
       };
+    }
+    throw err;
+  }
+}
+
+export async function generateContentWithFallback(params: {
+  contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
+  systemInstruction?: string;
+  responseMimeType?: string;
+  temperature?: number;
+}) {
+  const ai = getGeminiClient();
+  try {
+    return await runGenerateWithModelFallback(ai, params);
+  } catch (err) {
+    const fallbackAi = getFallbackGeminiClient();
+    if (fallbackAi && shouldFallbackToSecondaryKey(err)) {
+      console.warn('[Gemini] Primary key failed; retrying with GEMINI_FALLBACK_API_KEY');
+      return await runGenerateWithModelFallback(fallbackAi, params);
+    }
+    throw err;
+  }
+}
+
+export async function embedContentWithFallback(
+  params: Parameters<GoogleGenAI['models']['embedContent']>[0]
+) {
+  const ai = getGeminiClient();
+  try {
+    return await ai.models.embedContent(params);
+  } catch (err) {
+    const fallbackAi = getFallbackGeminiClient();
+    if (fallbackAi && shouldFallbackToSecondaryKey(err)) {
+      console.warn('[Gemini] Primary embedding key failed; retrying with GEMINI_FALLBACK_API_KEY');
+      return await fallbackAi.models.embedContent(params);
     }
     throw err;
   }

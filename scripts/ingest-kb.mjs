@@ -312,7 +312,14 @@ async function main() {
     process.exit(1);
   }
 
-  const ai = new GoogleGenAI({ apiKey });
+  const baseUrl =
+    process.env.GEMINI_BASE_URL?.trim() ||
+    (apiKey.startsWith('sk-')
+      ? 'https://fde-talent-hunt-geminikeys.onrender.com'
+      : undefined);
+  const ai = baseUrl
+    ? new GoogleGenAI({ apiKey, httpOptions: { baseUrl } })
+    : new GoogleGenAI({ apiKey });
   const supabase = createClient(supabaseUrl, supabaseKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });

@@ -8,8 +8,8 @@ import {
   calculateCostUsd,
 } from '@/lib/config/pricing';
 import {
+  embedContentWithFallback,
   generateContentWithFallback,
-  getGeminiClient,
   type ChatHistoryItem,
   type ModelCallMetrics,
 } from '@/lib/gemini/client';
@@ -90,10 +90,9 @@ export async function embedText(text: string): Promise<{
   embedding: number[];
   metrics: ModelCallMetrics;
 }> {
-  const ai = getGeminiClient();
   const startedAt = Date.now();
 
-  const res = await ai.models.embedContent({
+  const res = await embedContentWithFallback({
     model: EMBEDDING_MODEL,
     contents: text,
     config: { outputDimensionality: EMBEDDING_DIMENSIONS },
