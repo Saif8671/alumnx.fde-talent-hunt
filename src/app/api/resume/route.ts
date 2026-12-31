@@ -186,56 +186,58 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Save resume profile
-    const { data: profileRow, error: profileErr } = await supabase
-      .from('resume_profiles')
-      .insert({
-        conversation_id: conversationId,
-        skills: parsed.skills,
-        self_reported_skills: [],
-        summary: parsed.summary,
-      })
-      .select('id, skills, self_reported_skills, summary, created_at')
-      .single();
-
-    if (profileErr) throw profileErr;
-
-    // Save user resume upload message (filename + parsed summary only)
-    const { data: userMsgRow, error: userMsgErr } = await supabase
-      .from('messages')
-      .insert({
-        conversation_id: conversationId,
-        role: 'user',
-        content: `Uploaded resume: ${safeFilename}`,
-        kind: 'resume',
-        metadata: {
-          filename: safeFilename,
-          skills: parsed.skills,
-          roles: parsed.roles,
-          years_of_experience: parsed.years_of_experience,
-          education: parsed.education,
-          domains: parsed.domains,
-          summary: parsed.summary,
-        },
-      })
-      .select('id, role, content, kind, metadata, created_at')
-      .single();
-
-    if (userMsgErr || !userMsgRow) {
-      throw userMsgErr ?? new Error('Failed to save resume message.');
-    }
-
-    // Step 2: Search jobs via MCP
+    // Save resume profile, user upload message, and search jobs via MCP in parallel
     let mcpJobs: Awaited<ReturnType<typeof searchJobsViaMcp>>['jobs'] = [];
     let mcpError: string | null = null;
-    try {
-      const mcpResult = await searchJobsViaMcp(parsed);
-      mcpJobs = mcpResult.jobs;
-    } catch (err) {
-      mcpError =
-        err instanceof Error
-          ? err.message
-          : 'Could not reach the Alumnx Jobs MCP server.';
+
+    const [profileRes, userMsgRes] = await Promise.all([
+      supabase
+        .from('resume_profiles')
+        .insert({
+          conversation_id: conversationId,
+          skills: parsed.skills,
+          self_reported_skills: [],
+          summary: parsed.summary,
+        })
+        .select('id, skills, self_reported_skills, summary, created_at')
+        .single(),
+      supabase
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          role: 'user',
+          content: `Uploaded resume: ${safeFilename}`,
+          kind: 'resume',
+          metadata: {
+            filename: safeFilename,
+            skills: parsed.skills,
+            roles: parsed.roles,
+            years_of_experience: parsed.years_of_experience,
+            education: parsed.education,
+            domains: parsed.domains,
+            summary: parsed.summary,
+          },
+        })
+        .select('id, role, content, kind, metadata, created_at')
+        .single(),
+      searchJobsViaMcp(parsed)
+        .then((mcpResult) => {
+          mcpJobs = mcpResult.jobs;
+        })
+        .catch((err) => {
+          mcpError =
+            err instanceof Error
+              ? err.message
+              : 'Could not reach the Alumnx Jobs MCP server.';
+        }),
+    ]);
+
+    const { data: profileRow, error: profileErr } = profileRes;
+    if (profileErr) throw profileErr;
+
+    const { data: userMsgRow, error: userMsgErr } = userMsgRes;
+    if (userMsgErr || !userMsgRow) {
+      throw userMsgErr ?? new Error('Failed to save resume message.');
     }
 
     // Step 3: Merge, deduplicate, and score in code

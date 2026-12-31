@@ -29,10 +29,21 @@ export function isShortFollowUp(
 ): boolean {
   if (history.length === 0) return false;
   const trimmed = message.trim();
-  if (trimmed.length <= 55) return true;
-  return /\b(it|that|this|they|them|those|their|fee|cost|much|when|where)\b/i.test(
-    trimmed
-  );
+  if (
+    /\b(it|its|that|this|they|them|those|their|he|she|his|her|there)\b/i.test(
+      trimmed
+    ) ||
+    /^(and|what about|how about)\b/i.test(trimmed)
+  ) {
+    return true;
+  }
+  if (
+    trimmed.length <= 28 &&
+    !/\b(alumnx|fde|accelerator|talent\s*hunt)\b/i.test(trimmed)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export async function rewriteFollowUpQuestion(

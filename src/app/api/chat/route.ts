@@ -177,8 +177,8 @@ export async function POST(req: NextRequest) {
         content: m.content,
       }));
 
-    // Save user message
-    const { data: userMsgRow, error: userMsgErr } = await supabase
+    // Save user message in parallel with greeting check / follow-up rewrite + KB retrieval
+    const userMsgPromise = supabase
       .from('messages')
       .insert({
         conversation_id: conversationId,
@@ -189,75 +189,87 @@ export async function POST(req: NextRequest) {
       .select('id, role, content, kind, metadata, created_at')
       .single();
 
-    if (userMsgErr || !userMsgRow) {
-      throw userMsgErr ?? new Error('Failed to save user message.');
-    }
-
-    if (!isNewConversation && history.length === 0) {
-      const title =
-        rawMessage.length > 48 ? `${rawMessage.slice(0, 48)}...` : rawMessage;
-      await supabase
-        .from('conversations')
-        .update({ title, updated_at: new Date().toISOString() })
-        .eq('id', conversationId);
-    }
+    const shouldUpdateTitle = !isNewConversation && history.length === 0;
+    const convTitle =
+      rawMessage.length > 48 ? `${rawMessage.slice(0, 48)}...` : rawMessage;
 
     // 0. Handle simple greetings/thanks warmly without triggering KB refusal
     if (GREETING_REGEX.test(rawMessage)) {
+      const { data: userMsgRow, error: userMsgErr } = await userMsgPromise;
+      if (userMsgErr || !userMsgRow) {
+        throw userMsgErr ?? new Error('Failed to save user message.');
+      }
+
       const greetingReply = /thank/i.test(rawMessage)
         ? "You're welcome! Let me know if you have any other questions about Alumnx or want to upload a resume for job matches."
         : "Hi! I'm the Alumnx AI Labs Assistant. Ask me about Alumnx programs, cohorts, or the FDE Talent Hunt, or attach your resume (PDF or .docx) for job recommendations.";
 
-      const { data: assistantMsgRow, error: assistantMsgErr } = await supabase
-        .from('messages')
-        .insert({
-          conversation_id: activeConversationId,
-          role: 'assistant',
-          content: greetingReply,
-          kind: 'text',
-          metadata: { sections: [], greeting: true },
-        })
-        .select('id, role, content, kind, metadata, created_at')
-        .single();
+      const [assistantRes, , greetingUsageRes] = await Promise.all([
+        supabase
+          .from('messages')
+          .insert({
+            conversation_id: activeConversationId,
+            role: 'assistant',
+            content: greetingReply,
+            kind: 'text',
+            metadata: { sections: [], greeting: true },
+          })
+          .select('id, role, content, kind, metadata, created_at')
+          .single(),
+        supabase
+          .from('conversations')
+          .update({
+            ...(shouldUpdateTitle ? { title: convTitle } : {}),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', activeConversationId),
+        supabase
+          .from('usage_events')
+          .select('input_tokens, output_tokens, cost_usd')
+          .eq('conversation_id', activeConversationId),
+      ]);
 
+      const { data: assistantMsgRow, error: assistantMsgErr } = assistantRes;
       if (assistantMsgErr || !assistantMsgRow) {
         throw assistantMsgErr ?? new Error('Failed to save greeting reply.');
       }
-
-      await supabase
-        .from('conversations')
-        .update({ updated_at: new Date().toISOString() })
-        .eq('id', activeConversationId);
-
-      const { data: greetingUsage } = await supabase
-        .from('usage_events')
-        .select('input_tokens, output_tokens, cost_usd')
-        .eq('conversation_id', activeConversationId);
 
       return NextResponse.json({
         conversationId: activeConversationId,
         userMessage: userMsgRow,
         assistantMessage: assistantMsgRow,
         sources: [],
-        conversationTotals: sumUsageEvents(greetingUsage),
+        conversationTotals: sumUsageEvents(greetingUsageRes.data),
       });
     }
 
-    // 1. Rewrite short follow-up if needed
-    let searchQuery = rawMessage;
-    let rewriteMetrics: ModelCallMetrics | null = null;
-    if (isShortFollowUp(rawMessage, history)) {
-      const rewritten = await rewriteFollowUpQuestion(rawMessage, history);
-      searchQuery = rewritten.standaloneQuestion;
-      rewriteMetrics = rewritten.metrics;
-    }
+    // 1. Rewrite short follow-up if needed, then retrieve top 5 chunks from pgvector
+    const retrievalPipeline = async () => {
+      let searchQuery = rawMessage;
+      let rewriteMetrics: ModelCallMetrics | null = null;
+      if (isShortFollowUp(rawMessage, history)) {
+        const rewritten = await rewriteFollowUpQuestion(rawMessage, history);
+        searchQuery = rewritten.standaloneQuestion;
+        rewriteMetrics = rewritten.metrics;
+      }
 
-    // 2. Embed question and retrieve top 5 chunks from pgvector
-    const retrieval = await retrieveKbChunks(
-      searchQuery,
-      KB_SIMILARITY_THRESHOLD,
-      KB_TOP_K
-    );
+      const retrieval = await retrieveKbChunks(
+        searchQuery,
+        KB_SIMILARITY_THRESHOLD,
+        KB_TOP_K
+      );
+      return { rewriteMetrics, retrieval };
+    };
+
+    const [userMsgRes, { rewriteMetrics, retrieval }] = await Promise.all([
+      userMsgPromise,
+      retrievalPipeline(),
+    ]);
+
+    const { data: userMsgRow, error: userMsgErr } = userMsgRes;
+    if (userMsgErr || !userMsgRow) {
+      throw userMsgErr ?? new Error('Failed to save user message.');
+    }
 
     const isInjectionAttempt = PROMPT_INJECTION_REGEX.test(rawMessage);
     let replyText = MISSING_KB_RESPONSE;
@@ -359,7 +371,10 @@ export async function POST(req: NextRequest) {
       supabase.from('usage_events').insert(usageInserts),
       supabase
         .from('conversations')
-        .update({ updated_at: new Date().toISOString() })
+        .update({
+          ...(shouldUpdateTitle ? { title: convTitle } : {}),
+          updated_at: new Date().toISOString(),
+        })
         .eq('id', activeConversationId),
     ]);
     if (insertUsageRes.error) {

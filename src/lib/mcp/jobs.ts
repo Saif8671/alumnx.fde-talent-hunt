@@ -275,16 +275,8 @@ export async function searchJobsViaMcp(
       inputSchema: t.inputSchema as McpToolInfo['inputSchema'],
     }));
 
-    // Log tool names and input schemas (never log ALUMNX_MCP_URL)
-    console.info(
-      '[MCP] Available tools:',
-      JSON.stringify(
-        tools.map((t) => ({ name: t.name, inputSchema: t.inputSchema }))
-      )
-    );
-
     const toolMap = new Map(tools.map((t) => [t.name, t]));
-    const collected: RawJobListing[] = [];
+    const callTasks: Array<Promise<RawJobListing[]>> = [];
 
     // 1. Call search_jobs_by_resume if available
     const resumeTool = toolMap.get('search_jobs_by_resume');
@@ -311,15 +303,17 @@ export async function searchJobsViaMcp(
         limit: 15,
       });
 
-      try {
-        const res = await safeCallTool(client, 'search_jobs_by_resume', args);
-        collected.push(...parseToolResponseToJobs(res));
-      } catch (err) {
-        console.warn('[MCP] search_jobs_by_resume failed:', err);
-      }
+      callTasks.push(
+        safeCallTool(client, 'search_jobs_by_resume', args)
+          .then(parseToolResponseToJobs)
+          .catch((err) => {
+            console.warn('[MCP] search_jobs_by_resume failed:', err);
+            return [];
+          })
+      );
     }
 
-    // 2. Run 3 to 4 search_jobs_by_keyword calls from top skills and likely titles
+    // 2. Run 3 to 4 search_jobs_by_keyword calls in parallel
     const keywordTool = toolMap.get('search_jobs_by_keyword');
     if (keywordTool) {
       const queries = Array.from(
@@ -343,14 +337,19 @@ export async function searchJobsViaMcp(
           topN: 10,
           limit: 10,
         });
-        try {
-          const res = await safeCallTool(client, 'search_jobs_by_keyword', args);
-          collected.push(...parseToolResponseToJobs(res));
-        } catch (err) {
-          console.warn(`[MCP] search_jobs_by_keyword(${kw}) failed:`, err);
-        }
+        callTasks.push(
+          safeCallTool(client, 'search_jobs_by_keyword', args)
+            .then(parseToolResponseToJobs)
+            .catch((err) => {
+              console.warn(`[MCP] search_jobs_by_keyword(${kw}) failed:`, err);
+              return [];
+            })
+        );
       }
     }
+
+    const results = await Promise.all(callTasks);
+    const collected = results.flat();
 
     return {
       jobs: collected,
