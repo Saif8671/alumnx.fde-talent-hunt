@@ -28,9 +28,14 @@ export const SENTIMENT_MODEL = GENERATION_MODEL;
 
 /**
  * Approximate INR per 1 USD exchange rate.
- * Estimate only — must be updated by hand when exchange rates change (no external API call).
+ * Configurable via USD_TO_INR_RATE env var; defaults to 85.
  */
-export const USD_TO_INR_RATE = 85;
+export function getUsdToInrRate(): number {
+  const raw = Number(process.env.USD_TO_INR_RATE);
+  return Number.isFinite(raw) && raw > 0 ? raw : 85;
+}
+
+export const USD_TO_INR_RATE = getUsdToInrRate();
 
 /**
  * Customer Gemini credit budget in INR (Rs 50 initial, Rs 50 post-evaluation).
@@ -75,7 +80,7 @@ export function calculateCostUsd(
 }
 
 export function usdToInr(costUsd: number): number {
-  return Math.max(0, costUsd) * USD_TO_INR_RATE;
+  return Math.max(0, costUsd) * getUsdToInrRate();
 }
 
 export function formatInr(costUsd: number): string {
