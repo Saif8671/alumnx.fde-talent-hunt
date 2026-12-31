@@ -4,7 +4,7 @@ import type { NextRequest } from 'next/server';
 export function isDashboardAuthorized(req: NextRequest): boolean {
   const configuredKey = process.env.DASHBOARD_ADMIN_KEY;
   if (!configuredKey) {
-    return true;
+    return false;
   }
 
   const provided = req.headers.get('x-admin-key') ?? '';

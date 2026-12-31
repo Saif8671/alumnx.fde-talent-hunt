@@ -1,9 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import {
-  BarChart3,
   Briefcase,
   Check,
   ChevronDown,
@@ -651,15 +649,6 @@ export default function ChatApp() {
           )}
         </div>
 
-        <div className="border-t border-[#e9edef] p-3">
-          <Link
-            href="/dashboard"
-            className="flex items-center justify-center gap-2 rounded-lg border border-[#d1d7db] bg-[#f8f9fa] px-3 py-2 text-xs font-medium text-[#111b21] transition hover:bg-[#e9edef]"
-          >
-            <BarChart3 className="h-4 w-4 text-[#008069]" />
-            Analytics Dashboard
-          </Link>
-        </div>
       </aside>
 
       {/* Main Chat Panel */}
@@ -722,12 +711,6 @@ export default function ChatApp() {
               <span className="hidden sm:inline"> tok</span> •{' '}
               {formatUsd(totals.costUsd)}
             </div>
-            <Link
-              href="/dashboard"
-              className="rounded-md bg-white/15 px-2.5 py-1.5 text-xs font-medium hover:bg-white/25 md:hidden"
-            >
-              Dashboard
-            </Link>
           </div>
         </header>
 
