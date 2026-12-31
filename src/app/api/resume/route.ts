@@ -4,6 +4,7 @@ import { parseResumeFile } from '@/lib/resume/parser';
 import { searchJobsViaMcp } from '@/lib/mcp/jobs';
 import { deduplicateJobs, scoreAndRankJobs } from '@/lib/jobs/scoring';
 import { explainJobsAndSuggestPrograms } from '@/lib/gemini/resume-explain';
+import { isRateLimitOrQuotaError } from '@/lib/gemini/client';
 import {
   checkRateLimit,
   isValidDeviceId,
@@ -136,8 +137,11 @@ export async function POST(req: NextRequest) {
       parsed = parseResult.parsed;
       parseMetrics = parseResult.metrics;
     } catch (err) {
-      const parseReason =
-        err instanceof Error ? err.message : 'Unable to read the resume file.';
+      const parseReason = isRateLimitOrQuotaError(err)
+        ? 'The AI service is momentarily busy. Please wait a few seconds'
+        : err instanceof Error && !err.message.trim().startsWith('{')
+          ? err.message
+          : 'Unable to read the resume file.';
       const { data: userMsgRow } = await supabase
         .from('messages')
         .insert({

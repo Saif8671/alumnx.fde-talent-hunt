@@ -10,6 +10,7 @@ import {
 import {
   classifyQuestion,
   generateKbChatReply,
+  isRateLimitOrQuotaError,
   type ChatHistoryItem,
   type ModelCallMetrics,
 } from '@/lib/gemini/client';
@@ -491,6 +492,15 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err) {
+    if (isRateLimitOrQuotaError(err)) {
+      return NextResponse.json(
+        {
+          error:
+            'The AI service is momentarily busy. Please wait a few seconds and try again.',
+        },
+        { status: 429 }
+      );
+    }
     const message =
       err instanceof Error ? err.message : 'Something went wrong.';
     return NextResponse.json({ error: message }, { status: 500 });

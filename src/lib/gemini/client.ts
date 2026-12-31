@@ -105,6 +105,16 @@ export async function generateContentWithFallback(params: {
   }
 }
 
+export function isRateLimitOrQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.toLowerCase().includes('quota') ||
+    msg.toLowerCase().includes('rate limit')
+  );
+}
+
 export interface ChatHistoryItem {
   role: 'user' | 'assistant';
   content: string;
