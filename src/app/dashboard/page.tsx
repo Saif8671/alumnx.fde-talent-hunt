@@ -322,7 +322,7 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f4f6f8] text-[#111b21]">
+    <div className="min-h-screen overflow-x-hidden bg-[#f4f6f8] text-[#111b21]">
       {/* Header */}
       <header className="z-10 flex flex-wrap items-center justify-between gap-3 bg-[#075E54] px-4 py-3.5 text-white shadow-sm sm:px-6 sm:py-4 md:sticky md:top-0">
         <div className="flex min-w-0 items-center gap-3">
@@ -415,7 +415,7 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-6 p-6">
+      <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
         {error && (
           <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
             {error}

@@ -102,6 +102,18 @@ function formatTime(iso: string): string {
   }
 }
 
+function toFriendlyError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const msg = err.message.trim();
+  if (
+    /failed to fetch|networkerror|network request failed|load failed/i.test(msg)
+  ) {
+    return 'You appear to be offline. Please check your internet connection and try again.';
+  }
+  if (!msg || msg.startsWith('{')) return fallback;
+  return msg;
+}
+
 function renderInlineBold(text: string): React.ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
   return parts.map((part, idx) => {
@@ -212,9 +224,7 @@ export default function ChatApp() {
       }
       setConversations(data.conversations ?? []);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to load conversations.'
-      );
+      setError(toFriendlyError(err, 'Failed to load conversations.'));
     } finally {
       setLoadingList(false);
     }
@@ -264,9 +274,7 @@ export default function ChatApp() {
       .catch((err) => {
         if (active) {
           setDeviceId(id);
-          setError(
-            err instanceof Error ? err.message : 'Failed to load conversations.'
-          );
+          setError(toFriendlyError(err, 'Failed to load conversations.'));
         }
       })
       .finally(() => {
@@ -417,7 +425,7 @@ export default function ChatApp() {
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== optimisticUserMsg.id));
       setInput(trimmed);
-      setError(err instanceof Error ? err.message : 'Failed to send message.');
+      setError(toFriendlyError(err, 'Failed to send message.'));
     } finally {
       setSending(false);
     }
@@ -481,7 +489,7 @@ export default function ChatApp() {
       }
       await loadConversations(deviceId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Resume upload failed.');
+      setError(toFriendlyError(err, 'Resume upload failed.'));
     } finally {
       setUploadingResume(false);
     }
@@ -692,7 +700,7 @@ export default function ChatApp() {
 
       {/* Main Chat Panel */}
       <main
-        className="relative flex flex-1 flex-col overflow-hidden"
+        className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
         onDragOver={(e) => {
           e.preventDefault();
           setIsDraggingFile(true);
@@ -718,8 +726,8 @@ export default function ChatApp() {
             </div>
           </div>
         )}
-        <header className="flex h-16 shrink-0 items-center justify-between bg-[#075E54] px-4 text-white shadow-sm">
-          <div className="flex items-center gap-3">
+        <header className="flex h-16 shrink-0 items-center justify-between gap-2 bg-[#075E54] px-3 text-white shadow-sm sm:px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
@@ -1157,64 +1165,69 @@ export default function ChatApp() {
         </div>
 
         {/* Bottom Composer */}
-        <form
-          onSubmit={handleSend}
-          className="flex shrink-0 items-center gap-2 bg-[#f0f2f5] px-3 py-2.5 sm:px-4"
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = '';
-              if (file) void uploadResumeFile(file);
-            }}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={sending || uploadingResume}
-            title="Upload resume (PDF or .docx, max 5 MB)"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#54656f] transition hover:bg-[#e9edef] disabled:opacity-40"
-            aria-label="Attach resume"
+        <div className="shrink-0 bg-[#f0f2f5] px-3 pt-2 pb-1.5 sm:px-4">
+          <form
+            onSubmit={handleSend}
+            className="flex items-center gap-2"
           >
-            <Paperclip className="h-5 w-5" />
-          </button>
-
-          <div className="relative flex-1">
-            <textarea
-              rows={1}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSend();
-                }
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void uploadResumeFile(file);
               }}
-              placeholder="Ask about Alumnx or drop a resume..."
-              maxLength={4000}
-              disabled={sending || uploadingResume}
-              className="max-h-32 w-full resize-none rounded-2xl bg-white px-4 py-2.5 text-sm text-[#111b21] placeholder-[#667781] outline-none focus:ring-2 focus:ring-[#008069]/40 disabled:opacity-60"
+              className="hidden"
             />
-            {input.length >= 3500 && (
-              <span className="absolute right-3 bottom-1 text-[10px] text-[#667781]">
-                {input.length}/4000
-              </span>
-            )}
-          </div>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={sending || uploadingResume}
+              title="Upload resume (PDF or .docx, max 5 MB)"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#54656f] transition hover:bg-[#e9edef] disabled:opacity-40"
+              aria-label="Attach resume"
+            >
+              <Paperclip className="h-5 w-5" />
+            </button>
 
-          <button
-            type="submit"
-            disabled={sending || uploadingResume || !input.trim()}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#008069] text-white transition hover:bg-[#016b58] disabled:opacity-40"
-            aria-label="Send message"
-          >
-            <Send className="h-4 w-4" />
-          </button>
-        </form>
+            <div className="relative min-w-0 flex-1">
+              <textarea
+                rows={1}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
+                placeholder="Ask about Alumnx or drop a resume..."
+                maxLength={4000}
+                disabled={sending || uploadingResume}
+                className="max-h-32 w-full resize-none rounded-2xl bg-white px-4 py-2.5 text-sm text-[#111b21] placeholder-[#667781] outline-none focus:ring-2 focus:ring-[#008069]/40 disabled:opacity-60"
+              />
+              {input.length >= 3500 && (
+                <span className="absolute right-3 bottom-1 text-[10px] text-[#667781]">
+                  {input.length}/4000
+                </span>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={sending || uploadingResume || !input.trim()}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#008069] text-white transition hover:bg-[#016b58] disabled:opacity-40"
+              aria-label="Send message"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          </form>
+          <p className="mt-1 text-center text-[10px] text-[#667781]">
+            AI assistant. Answers come from the Alumnx Knowledge Base.
+          </p>
+        </div>
       </main>
     </div>
   );
