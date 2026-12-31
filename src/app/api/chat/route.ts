@@ -5,6 +5,7 @@ import {
   isShortFollowUp,
   retrieveKbChunks,
   rewriteFollowUpQuestion,
+  selectSourceSections,
 } from '@/lib/kb/retrieve';
 import {
   classifyQuestion,
@@ -259,8 +260,8 @@ export async function POST(req: NextRequest) {
     let chunkIds = retrieval.chunks.map((c) => c.id);
     let sections =
       retrieval.passedThreshold && retrieval.chunks.length > 0
-        ? Array.from(new Set(retrieval.chunks.map((c) => c.section)))
-        : retrieval.nearMissSections;
+        ? selectSourceSections(retrieval.chunks)
+        : retrieval.nearMissSections.slice(0, 3);
 
     // 3. Only call answer model if best similarity >= threshold; degrade gracefully on near-miss
     if (retrieval.passedThreshold && retrieval.chunks.length > 0) {

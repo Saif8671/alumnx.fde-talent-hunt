@@ -184,3 +184,28 @@ export async function retrieveKbChunks(
     embedMetrics,
   };
 }
+
+/**
+ * Filter retrieved KB chunks for display: at most 3 unique section chips,
+ * keeping chunks with similarity >= 0.60 or within 0.08 of the best chunk
+ * (whichever gives fewer), always keeping at least the best chunk.
+ */
+export function selectSourceSections(chunks: RetrievedChunk[]): string[] {
+  if (chunks.length === 0) return [];
+  const sorted = [...chunks].sort(
+    (a, b) => Number(b.similarity ?? 0) - Number(a.similarity ?? 0)
+  );
+  const bestSim = Number(sorted[0].similarity ?? 0);
+  const aboveFloor = sorted.filter((c) => Number(c.similarity ?? 0) >= 0.6);
+  const withinWindow = sorted.filter(
+    (c) => Number(c.similarity ?? 0) >= bestSim - 0.08
+  );
+
+  let chosen =
+    aboveFloor.length <= withinWindow.length ? aboveFloor : withinWindow;
+  if (chosen.length === 0) {
+    chosen = [sorted[0]];
+  }
+
+  return Array.from(new Set(chosen.map((c) => c.section))).slice(0, 3);
+}

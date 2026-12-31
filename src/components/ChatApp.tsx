@@ -180,6 +180,7 @@ export default function ChatApp() {
     costUsd: 0,
   });
   const [expandedUsage, setExpandedUsage] = useState<Record<string, boolean>>({});
+  const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
@@ -565,6 +566,10 @@ export default function ChatApp() {
 
   const toggleUsage = (msgId: string) => {
     setExpandedUsage((prev) => ({ ...prev, [msgId]: !prev[msgId] }));
+  };
+
+  const toggleSources = (msgId: string) => {
+    setExpandedSources((prev) => ({ ...prev, [msgId]: !prev[msgId] }));
   };
 
   const fallbackTotals = Object.values(usageByMessage).reduce(
@@ -979,20 +984,38 @@ export default function ChatApp() {
 
                     {/* Assistant message footer: Source chips + Feedback + Expandable Token/Cost */}
                     {!isUser && (
-                      <div className="mt-1 flex flex-col gap-1 pl-1">
+                      <div className="mt-1 flex max-w-full flex-col gap-1 pl-1">
                         {sources.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1">
-                            <span className="text-[10px] font-medium text-[#667781]">
-                              {isNearMiss ? 'Closest section:' : 'Sources:'}
-                            </span>
-                            {sources.map((sec) => (
-                              <span
-                                key={sec}
-                                className="rounded-full border border-[#d1d7db] bg-white/90 px-2 py-0.5 text-[10px] text-[#075E54]"
-                              >
-                                {sec}
+                          <div className="flex flex-col items-start gap-1">
+                            <button
+                              type="button"
+                              onClick={() => toggleSources(msg.id)}
+                              className="inline-flex items-center gap-1 rounded-full border border-[#d1d7db] bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-[#075E54] transition hover:bg-white"
+                            >
+                              <span>
+                                {isNearMiss
+                                  ? `Closest section (${sources.length})`
+                                  : `Sources (${sources.length})`}
                               </span>
-                            ))}
+                              {expandedSources[msg.id] ? (
+                                <ChevronUp className="h-3 w-3" />
+                              ) : (
+                                <ChevronDown className="h-3 w-3" />
+                              )}
+                            </button>
+                            {expandedSources[msg.id] && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {sources.map((sec) => (
+                                  <span
+                                    key={sec}
+                                    className="max-w-[300px] truncate rounded-full border border-[#d1d7db] bg-white/90 px-2 py-0.5 text-[10px] text-[#075E54] sm:max-w-none"
+                                    title={sec}
+                                  >
+                                    {sec}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
                         <div className="flex flex-wrap items-center gap-3">
