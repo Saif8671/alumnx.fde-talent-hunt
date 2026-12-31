@@ -50,7 +50,8 @@ yarn-error.log*
 .turbo/
 
 # demo clips
-/video-clips/
+/video-clips/*
+!/video-clips/alumnx-demo-final.mp4
 
 # typescript
 *.tsbuildinfo
