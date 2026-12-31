@@ -38,6 +38,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# demo clips
+/video-clips
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
