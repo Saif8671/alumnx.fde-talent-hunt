@@ -27,6 +27,8 @@ import { matchGapSkillReply } from '@/lib/resume/gap-reply';
 import { processSkillConfirmation } from '@/lib/resume/confirm-skill';
 import { sanitizeQuestionText } from '@/lib/privacy';
 
+export const maxDuration = 60;
+
 const GREETING_REGEX =
   /^(hi|hello|hey|hii+|hola|namaste|good\s+(morning|afternoon|evening)|thanks|thank\s+you|thx)[!.\s]*$/i;
 

@@ -10,6 +10,8 @@ import {
   isValidUuid,
 } from '@/lib/rate-limit';
 
+export const maxDuration = 60;
+
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -124,12 +126,54 @@ export async function POST(req: NextRequest) {
 
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
+    const safeFilename = file.name.slice(0, 120);
 
     // Step 1: Parse resume (never store raw file or raw text)
-    const { parsed, metrics: parseMetrics } = await parseResumeFile(
-      buffer,
-      mimeType
-    );
+    let parsed: Awaited<ReturnType<typeof parseResumeFile>>['parsed'];
+    let parseMetrics: Awaited<ReturnType<typeof parseResumeFile>>['metrics'];
+    try {
+      const parseResult = await parseResumeFile(buffer, mimeType);
+      parsed = parseResult.parsed;
+      parseMetrics = parseResult.metrics;
+    } catch (err) {
+      const parseReason =
+        err instanceof Error ? err.message : 'Unable to read the resume file.';
+      const { data: userMsgRow } = await supabase
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          role: 'user',
+          content: `Uploaded resume: ${safeFilename}`,
+          kind: 'resume',
+          metadata: { filename: safeFilename },
+        })
+        .select('id, role, content, kind, metadata, created_at')
+        .single();
+
+      const { data: assistantMsgRow } = await supabase
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          role: 'assistant',
+          content: `I couldn't parse your resume (${parseReason}). Please check that it is a valid, non-corrupted PDF or .docx file and upload it again to retry.`,
+          kind: 'text',
+          metadata: { stageError: 'parse', retryable: true },
+        })
+        .select('id, role, content, kind, metadata, created_at')
+        .single();
+
+      await supabase
+        .from('conversations')
+        .update({ updated_at: new Date().toISOString() })
+        .eq('id', conversationId);
+
+      return NextResponse.json({
+        conversationId,
+        userMessage: userMsgRow,
+        assistantMessage: assistantMsgRow,
+        retryable: true,
+      });
+    }
 
     // Save resume profile
     const { data: profileRow, error: profileErr } = await supabase
@@ -146,7 +190,6 @@ export async function POST(req: NextRequest) {
     if (profileErr) throw profileErr;
 
     // Save user resume upload message (filename + parsed summary only)
-    const safeFilename = file.name.slice(0, 120);
     const { data: userMsgRow, error: userMsgErr } = await supabase
       .from('messages')
       .insert({
@@ -189,11 +232,35 @@ export async function POST(req: NextRequest) {
     const topJobs = scoreAndRankJobs(deduped, parsed, []);
 
     // Step 4 & 6: Explain + check kb_chunks for program week
-    const explanation = await explainJobsAndSuggestPrograms(
-      topJobs,
-      parsed,
-      []
-    );
+    let explanation: Awaited<ReturnType<typeof explainJobsAndSuggestPrograms>>;
+    let explainFailed = false;
+    try {
+      explanation = await explainJobsAndSuggestPrograms(
+        topJobs,
+        parsed,
+        []
+      );
+    } catch {
+      explainFailed = true;
+      const fallbackReasons: Record<string, string> = {};
+      for (const j of topJobs) {
+        fallbackReasons[j.id] =
+          j.missingSkills.length > 0
+            ? `Matches ${j.matchedSkills.slice(0, 3).join(', ') || 'your profile'}; missing ${j.missingSkills.slice(0, 2).join(', ')}.`
+            : `Strong match with your ${j.matchedSkills.slice(0, 3).join(', ') || 'background'}.`;
+      }
+      explanation = {
+        reasonsByJobId: fallbackReasons,
+        programSuggestion: null,
+        metrics: {
+          model: parseMetrics.model,
+          inputTokens: 0,
+          outputTokens: 0,
+          costUsd: 0,
+          latencyMs: 0,
+        },
+      };
+    }
 
     const enrichedJobs = topJobs.map((j) => ({
       ...j,
@@ -205,14 +272,20 @@ export async function POST(req: NextRequest) {
 
     let assistantContent = '';
     if (mcpError) {
-      assistantContent = `I parsed your resume (${parsed.skills.length} skills found), but could not fetch live jobs right now: ${mcpError}`;
+      assistantContent = `I parsed your resume (${parsed.skills.length} skills found), but could not fetch live jobs right now: ${mcpError} Please re-upload your resume in a moment to retry job matching.`;
     } else if (enrichedJobs.length === 0) {
       assistantContent =
-        'I parsed your resume, but no matching jobs were returned by the Alumnx Jobs portal at the moment.';
+        'I parsed your resume, but no matching jobs were returned by the Alumnx Jobs portal at the moment. You can re-upload your resume later to retry.';
     } else {
       const lines = [
         `I analyzed your resume and found ${enrichedJobs.length} top matching roles:`,
       ];
+      if (explainFailed) {
+        lines.push(
+          '',
+          'Note: Detailed AI explanations were temporarily unavailable, so standard match summaries are shown below. You can re-upload your resume to retry.'
+        );
+      }
       if (explanation.programSuggestion) {
         lines.push('', `Program tip: ${explanation.programSuggestion}`);
       }
