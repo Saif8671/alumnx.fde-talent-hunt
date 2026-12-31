@@ -9,7 +9,8 @@
 ![Supabase](https://img.shields.io/badge/Supabase-pgvector-3FCF8E?logo=supabase&logoColor=white)
 ![Google Gemini](https://img.shields.io/badge/Google_Gemini-API-4285F4?logo=google&logoColor=white)
 
-**Live Demo:** [aluminix-hazel.vercel.app](https://aluminix-hazel.vercel.app)
+**Live Demo:** [aluminix-hazel.vercel.app](https://aluminix-hazel.vercel.app)  
+**Demo Video:** [Watch on Google Drive](https://drive.google.com/file/d/1KzKdOPqg844rdBkuIChvUhUBLISSa6xk/view?usp=sharing)
 
 ---
 
