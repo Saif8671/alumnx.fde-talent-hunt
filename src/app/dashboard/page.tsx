@@ -325,20 +325,24 @@ export default function DashboardPage() {
     <div className="min-h-screen bg-[#f4f6f8] text-[#111b21]">
       {/* Header */}
       <header className="z-10 flex flex-wrap items-center justify-between gap-3 bg-[#075E54] px-4 py-3.5 text-white shadow-sm sm:px-6 sm:py-4 md:sticky md:top-0">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-medium hover:bg-white/25"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-medium hover:bg-white/25"
           >
             <ArrowLeft className="h-4 w-4" />
-            Back to Chat
+            <span className="hidden sm:inline">Back to Chat</span>
           </Link>
-          <div>
-            <h1 className="text-base font-semibold sm:text-lg">
-              Alumnx AI Assistant — Analytics Dashboard
+          <div className="hidden h-9 shrink-0 items-center justify-center rounded-lg bg-[#111b21] px-2.5 text-[11px] font-bold tracking-tight text-white ring-1 ring-orange-400/60 sm:flex">
+            <span>Alumnx</span>
+            <span className="ml-1 text-orange-400">AI</span>
+          </div>
+          <div className="min-w-0">
+            <h1 className="truncate text-sm font-semibold sm:text-base">
+              Alumnx AI Labs Assistant — Analytics Dashboard
             </h1>
-            <p className="text-xs text-white/80">
-              Usage, Token Cost, Human Feedback &amp; AI Sentiment
+            <p className="truncate text-[11px] text-white/80 sm:text-xs">
+              Alumnx AI Labs • Usage, Cost, Human Feedback &amp; AI Sentiment
             </p>
           </div>
         </div>

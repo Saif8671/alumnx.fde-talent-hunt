@@ -1,4 +1,4 @@
-# Alumnx AI Assistant
+# Alumnx AI Labs Assistant
 
 A WhatsApp-style AI assistant built for **Alumnx AI Labs** (Hyderabad) for the **Alumnx AI FDE Talent Hunt**. It combines a `pgvector`-grounded Knowledge Base chat, resume upload & job matching via the Alumnx Jobs MCP server, and an admin-only analytics dashboard tracking token usage, INR/USD cost, human feedback, and AI sentiment.
 

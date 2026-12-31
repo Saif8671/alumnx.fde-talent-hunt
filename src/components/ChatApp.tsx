@@ -728,15 +728,16 @@ export default function ChatApp() {
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#25D366] text-sm font-bold text-[#075E54]">
-              AX
+            <div className="flex h-10 shrink-0 items-center justify-center rounded-lg bg-[#111b21] px-2.5 text-[11px] font-bold tracking-tight text-white ring-1 ring-orange-400/60">
+              <span>Alumnx</span>
+              <span className="ml-1 text-orange-400">AI</span>
             </div>
-            <div>
-              <h1 className="text-base font-semibold leading-tight">
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-semibold leading-tight sm:text-base">
                 Alumnx AI Labs Assistant
               </h1>
-              <p className="text-xs text-white/80">
-                Online • Hyderabad AI Training &amp; Talent Hunt
+              <p className="truncate text-[11px] text-white/80 sm:text-xs">
+                Alumnx AI Labs • Hyderabad &amp; Talent Hunt
               </p>
             </div>
           </div>
@@ -817,6 +818,10 @@ export default function ChatApp() {
           ) : messages.length === 0 ? (
             <div className="mx-auto flex max-w-3xl flex-col gap-3">
               <div className="flex flex-col items-start">
+                <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-[#111b21] px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                  <span>Alumnx AI Labs</span>
+                  <span className="h-1.5 w-1.5 rounded-full bg-orange-400" />
+                </div>
                 <div className="max-w-[90%] rounded-lg rounded-tl-none bg-white px-3.5 py-2.5 text-sm text-[#111b21] shadow-sm sm:max-w-[78%]">
                   <p className="leading-relaxed">
                     Hi, I&apos;m the Alumnx AI Labs Assistant. Ask me about
