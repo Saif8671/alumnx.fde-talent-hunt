@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 import { isValidDeviceId, isValidUuid } from '@/lib/rate-limit';
+import { sumUsageEvents } from '@/lib/usage/totals';
 
 export async function GET(
   req: NextRequest,
@@ -70,14 +71,7 @@ export async function GET(
     if (resumeRes.error) throw resumeRes.error;
 
     const usageEvents = usageRes.data ?? [];
-    const totals = usageEvents.reduce(
-      (acc, ev) => ({
-        inputTokens: acc.inputTokens + (ev.input_tokens ?? 0),
-        outputTokens: acc.outputTokens + (ev.output_tokens ?? 0),
-        costUsd: Number((acc.costUsd + Number(ev.cost_usd ?? 0)).toFixed(8)),
-      }),
-      { inputTokens: 0, outputTokens: 0, costUsd: 0 }
-    );
+    const totals = sumUsageEvents(usageEvents);
 
     const feedbackByMessage: Record<string, string> = {};
     for (const fb of feedbackRes.data ?? []) {

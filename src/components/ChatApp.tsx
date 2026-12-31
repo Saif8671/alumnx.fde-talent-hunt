@@ -73,6 +73,7 @@ interface ConversationTotals {
 type FeedbackRating = 'happy' | 'neutral' | 'not_happy';
 
 const DEVICE_ID_STORAGE_KEY = 'alumnx_device_id';
+const ACTIVE_CONV_STORAGE_KEY = 'alumnx_active_conversation_id';
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
 function getOrCreateDeviceId(): string {
@@ -235,10 +236,32 @@ export default function ChatApp() {
         }
         return data;
       })
-      .then((data) => {
-        if (active) {
-          setDeviceId(id);
-          setConversations(data.conversations ?? []);
+      .then(async (data) => {
+        if (!active) return;
+        const convList: ConversationItem[] = data.conversations ?? [];
+        setDeviceId(id);
+        setConversations(convList);
+        const savedConvId = sessionStorage.getItem(ACTIVE_CONV_STORAGE_KEY);
+        if (savedConvId && convList.some((c) => c.id === savedConvId)) {
+          setActiveConversationId(savedConvId);
+          setLoadingMessages(true);
+          try {
+            const convRes = await fetch(
+              `/api/conversations/${encodeURIComponent(savedConvId)}?deviceId=${encodeURIComponent(id)}`
+            );
+            const convData = await convRes.json();
+            if (active && convRes.ok) {
+              setMessages(convData.messages ?? []);
+              setUsageByMessage(convData.usageByMessage ?? {});
+              setFeedbackByMessage(convData.feedbackByMessage ?? {});
+              setResumeProfile(convData.resumeProfile ?? null);
+              setTotals(
+                convData.totals ?? { inputTokens: 0, outputTokens: 0, costUsd: 0 }
+              );
+            }
+          } finally {
+            if (active) setLoadingMessages(false);
+          }
         }
       })
       .catch((err) => {
@@ -264,6 +287,7 @@ export default function ChatApp() {
       setError(null);
       setLoadingMessages(true);
       setActiveConversationId(convId);
+      sessionStorage.setItem(ACTIVE_CONV_STORAGE_KEY, convId);
       setSidebarOpen(false);
       try {
         const res = await fetch(
@@ -293,6 +317,7 @@ export default function ChatApp() {
 
   const handleNewChat = () => {
     setActiveConversationId(null);
+    sessionStorage.removeItem(ACTIVE_CONV_STORAGE_KEY);
     setMessages([]);
     setUsageByMessage({});
     setFeedbackByMessage({});
@@ -372,6 +397,7 @@ export default function ChatApp() {
       }
 
       setActiveConversationId(data.conversationId);
+      sessionStorage.setItem(ACTIVE_CONV_STORAGE_KEY, data.conversationId);
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== optimisticUserMsg.id),
         data.userMessage,
@@ -439,6 +465,7 @@ export default function ChatApp() {
       }
 
       setActiveConversationId(data.conversationId);
+      sessionStorage.setItem(ACTIVE_CONV_STORAGE_KEY, data.conversationId);
       setMessages((prev) => [...prev, data.userMessage, data.assistantMessage]);
       if (data.resumeProfile) {
         setResumeProfile(data.resumeProfile);
@@ -539,6 +566,17 @@ export default function ChatApp() {
   const toggleUsage = (msgId: string) => {
     setExpandedUsage((prev) => ({ ...prev, [msgId]: !prev[msgId] }));
   };
+
+  const fallbackTotals = Object.values(usageByMessage).reduce(
+    (acc, u) => ({
+      inputTokens: acc.inputTokens + (u.inputTokens ?? 0),
+      outputTokens: acc.outputTokens + (u.outputTokens ?? 0),
+      costUsd: Number((acc.costUsd + (u.costUsd ?? 0)).toFixed(8)),
+    }),
+    { inputTokens: 0, outputTokens: 0, costUsd: 0 }
+  );
+  const displayTotals =
+    totals.inputTokens + totals.outputTokens > 0 ? totals : fallbackTotals;
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-[#eae6df] text-[#111b21]">
@@ -707,9 +745,9 @@ export default function ChatApp() {
               className="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium sm:px-3 sm:text-xs"
               title="Total tokens and estimated cost for this conversation"
             >
-              {(totals.inputTokens + totals.outputTokens).toLocaleString()}
+              {(displayTotals.inputTokens + displayTotals.outputTokens).toLocaleString()}
               <span className="hidden sm:inline"> tok</span> •{' '}
-              {formatUsd(totals.costUsd)}
+              {formatUsd(displayTotals.costUsd)}
             </div>
           </div>
         </header>

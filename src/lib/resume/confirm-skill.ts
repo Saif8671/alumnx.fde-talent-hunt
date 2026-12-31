@@ -5,6 +5,7 @@ import { retrieveKbChunks } from '@/lib/kb/retrieve';
 import { KB_SIMILARITY_THRESHOLD } from '@/lib/config/pricing';
 import type { RawJobListing } from '@/lib/mcp/jobs';
 import type { ParsedResume } from '@/lib/resume/parser';
+import { sumUsageEvents } from '@/lib/usage/totals';
 
 export interface ConfirmSkillInput {
   deviceId: string;
@@ -194,6 +195,11 @@ export async function processSkillConfirmation(input: ConfirmSkillInput) {
       .update({ updated_at: new Date().toISOString() })
       .eq('id', input.conversationId);
 
+    const { data: noBranchUsage } = await supabase
+      .from('usage_events')
+      .select('input_tokens, output_tokens, cost_usd')
+      .eq('conversation_id', input.conversationId);
+
     return {
       status: 200 as const,
       data: {
@@ -204,6 +210,7 @@ export async function processSkillConfirmation(input: ConfirmSkillInput) {
           ...profile,
           self_reported_skills: updatedSelfReported,
         },
+        conversationTotals: sumUsageEvents(noBranchUsage),
       },
     };
   }
@@ -294,14 +301,7 @@ export async function processSkillConfirmation(input: ConfirmSkillInput) {
     .select('input_tokens, output_tokens, cost_usd')
     .eq('conversation_id', input.conversationId);
 
-  const conversationTotals = (allUsage ?? []).reduce(
-    (acc, ev) => ({
-      inputTokens: acc.inputTokens + (ev.input_tokens ?? 0),
-      outputTokens: acc.outputTokens + (ev.output_tokens ?? 0),
-      costUsd: Number((acc.costUsd + Number(ev.cost_usd ?? 0)).toFixed(8)),
-    }),
-    { inputTokens: 0, outputTokens: 0, costUsd: 0 }
-  );
+  const conversationTotals = sumUsageEvents(allUsage);
 
   return {
     status: 200 as const,

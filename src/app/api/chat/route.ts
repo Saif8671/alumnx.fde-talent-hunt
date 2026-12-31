@@ -26,6 +26,7 @@ import {
 import { matchGapSkillReply } from '@/lib/resume/gap-reply';
 import { processSkillConfirmation } from '@/lib/resume/confirm-skill';
 import { sanitizeQuestionText } from '@/lib/privacy';
+import { sumUsageEvents } from '@/lib/usage/totals';
 
 export const maxDuration = 60;
 
@@ -223,11 +224,17 @@ export async function POST(req: NextRequest) {
         .update({ updated_at: new Date().toISOString() })
         .eq('id', activeConversationId);
 
+      const { data: greetingUsage } = await supabase
+        .from('usage_events')
+        .select('input_tokens, output_tokens, cost_usd')
+        .eq('conversation_id', activeConversationId);
+
       return NextResponse.json({
         conversationId: activeConversationId,
         userMessage: userMsgRow,
         assistantMessage: assistantMsgRow,
         sources: [],
+        conversationTotals: sumUsageEvents(greetingUsage),
       });
     }
 
@@ -338,27 +345,24 @@ export async function POST(req: NextRequest) {
         latency_ms: answerMetrics.latencyMs,
       });
     }
-    await Promise.all([
+    const [insertUsageRes] = await Promise.all([
       supabase.from('usage_events').insert(usageInserts),
       supabase
         .from('conversations')
         .update({ updated_at: new Date().toISOString() })
         .eq('id', activeConversationId),
     ]);
+    if (insertUsageRes.error) {
+      console.warn('[Usage] Failed to insert usage_events:', insertUsageRes.error.message);
+    }
 
-    const { data: allUsage } = await supabase
+    const { data: allUsage, error: allUsageErr } = await supabase
       .from('usage_events')
       .select('input_tokens, output_tokens, cost_usd')
       .eq('conversation_id', activeConversationId);
-
-    const conversationTotals = (allUsage ?? []).reduce(
-      (acc, ev) => ({
-        inputTokens: acc.inputTokens + (ev.input_tokens ?? 0),
-        outputTokens: acc.outputTokens + (ev.output_tokens ?? 0),
-        costUsd: Number((acc.costUsd + Number(ev.cost_usd ?? 0)).toFixed(8)),
-      }),
-      { inputTokens: 0, outputTokens: 0, costUsd: 0 }
-    );
+    if (allUsageErr) {
+      console.warn('[Usage] Failed to sum usage_events:', allUsageErr.message);
+    }
 
     const msgInputTokens =
       (rewriteMetrics?.inputTokens ?? 0) +
@@ -374,6 +378,16 @@ export async function POST(req: NextRequest) {
         (answerMetrics?.costUsd ?? 0)
       ).toFixed(8)
     );
+
+    const dbTotals = sumUsageEvents(allUsage);
+    const conversationTotals =
+      dbTotals.inputTokens + dbTotals.outputTokens > 0
+        ? dbTotals
+        : {
+            inputTokens: msgInputTokens,
+            outputTokens: msgOutputTokens,
+            costUsd: msgCostUsd,
+          };
 
     const messageUsage = {
       inputTokens: msgInputTokens,
