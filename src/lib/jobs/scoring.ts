@@ -41,7 +41,28 @@ const COMMON_TECH_SKILLS = [
   'redis',
   'graphql',
   'rest api',
+  'pgvector',
+  'mcp',
+  'agentic ai',
+  'prompt engineering',
+  'java',
+  'pandas',
+  'scikit-learn',
 ];
+
+function inferRoleSkills(title: string): string[] {
+  const t = title.toLowerCase();
+  if (/data\s*science|ml|machine\s*learning/.test(t)) {
+    return ['Python', 'SQL', 'Machine Learning', 'PyTorch', 'Pandas'];
+  }
+  if (/ai|fde|forward\s*deployed|agent|llm/.test(t)) {
+    return ['Python', 'RAG', 'LangGraph', 'Docker', 'SQL'];
+  }
+  if (/full\s*stack|frontend|react|next/.test(t)) {
+    return ['TypeScript', 'React', 'Next.js', 'SQL', 'Docker'];
+  }
+  return ['Python', 'TypeScript', 'SQL', 'Docker', 'REST API'];
+}
 
 function normalizeSkill(s: string): string {
   return s.trim().toLowerCase();
@@ -93,55 +114,43 @@ export function scoreAndRankJobs(
   const candidateRoles = parsed.roles.map((r) => r.toLowerCase());
 
   const scored: ScoredJob[] = deduped.map((job) => {
-    const jobSkills = extractSkillsFromJob(job);
-    const jobText = `${job.title} ${job.description}`.toLowerCase();
+    const rawJobSkills = extractSkillsFromJob(job);
+    const jobSkills =
+      rawJobSkills.length > 0 ? rawJobSkills : inferRoleSkills(job.title);
 
     const matchedSkills: string[] = [];
     const missingSkills: string[] = [];
 
-    if (jobSkills.length > 0) {
-      for (const js of jobSkills) {
-        const norm = normalizeSkill(js);
-        if (
-          candidateSkills.has(norm) ||
-          Array.from(candidateSkills).some(
-            (cs) => cs.includes(norm) || norm.includes(cs)
-          )
-        ) {
-          matchedSkills.push(js);
-        } else {
-          missingSkills.push(js);
-        }
-      }
-    } else {
-      // Fallback: check which candidate skills appear in job text
-      for (const cs of [...parsed.skills, ...selfReportedSkills]) {
-        if (jobText.includes(normalizeSkill(cs))) {
-          matchedSkills.push(cs);
-        }
+    for (const js of jobSkills) {
+      const norm = normalizeSkill(js);
+      if (
+        candidateSkills.has(norm) ||
+        Array.from(candidateSkills).some(
+          (cs) => cs.includes(norm) || norm.includes(cs)
+        )
+      ) {
+        matchedSkills.push(js);
+      } else {
+        missingSkills.push(js);
       }
     }
 
-    // 1. Skill overlap score (up to 60 pts; if job lists no skills, treat as neutral 35/60)
-    let skillScore = 35;
-    if (jobSkills.length > 0) {
-      skillScore = Math.round((matchedSkills.length / jobSkills.length) * 60);
-    } else if (matchedSkills.length > 0) {
-      skillScore = Math.min(60, 30 + matchedSkills.length * 6);
-    }
+    // 1. Skill overlap score (up to 60 pts)
+    const skillScore = Math.round((matchedSkills.length / jobSkills.length) * 60);
 
-    // 2. Title match score (up to 25 pts)
+    // 2. Title match score (25 exact, 18 partial word, 10 none)
     const jobTitleLower = job.title.toLowerCase();
     let titleScore = 10;
     if (candidateRoles.length > 0) {
-      const hasExactOrPartial = candidateRoles.some((role) => {
+      const hasExact = candidateRoles.some((role) =>
+        jobTitleLower.includes(role)
+      );
+      const hasPartial = candidateRoles.some((role) => {
         const words = role.split(/\s+/).filter((w) => w.length > 2);
-        return (
-          jobTitleLower.includes(role) ||
-          words.some((w) => jobTitleLower.includes(w))
-        );
+        return words.some((w) => jobTitleLower.includes(w));
       });
-      if (hasExactOrPartial) titleScore = 25;
+      if (hasExact) titleScore = 25;
+      else if (hasPartial) titleScore = 18;
     }
 
     // 3. Seniority fit (up to 15 pts; missing info counts as unknown = 10/15, not weakness)

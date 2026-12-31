@@ -275,6 +275,20 @@ export async function processSkillConfirmation(input: ConfirmSkillInput) {
     throw assistantMsgErr ?? new Error('Failed to save updated jobs message.');
   }
 
+  if (explanation.embedMetrics && explanation.embedMetrics.inputTokens > 0) {
+    await supabase.from('usage_events').insert({
+      conversation_id: input.conversationId,
+      message_id: assistantMsgRow.id,
+      stage: 'kb_embed',
+      model: explanation.embedMetrics.model,
+      input_tokens: explanation.embedMetrics.inputTokens,
+      output_tokens: 0,
+      cost_usd: explanation.embedMetrics.costUsd,
+      latency_ms: explanation.embedMetrics.latencyMs,
+      estimated: Boolean(explanation.embedMetrics.estimated),
+    });
+  }
+
   if (
     explanation.metrics.inputTokens > 0 ||
     explanation.metrics.outputTokens > 0

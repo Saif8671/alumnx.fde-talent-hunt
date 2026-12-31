@@ -5,6 +5,8 @@ import { searchJobsViaMcp } from '@/lib/mcp/jobs';
 import { deduplicateJobs, scoreAndRankJobs } from '@/lib/jobs/scoring';
 import { explainJobsAndSuggestPrograms } from '@/lib/gemini/resume-explain';
 import { isRateLimitOrQuotaError } from '@/lib/gemini/client';
+import { retrieveKbChunks } from '@/lib/kb/retrieve';
+import { KB_SIMILARITY_THRESHOLD } from '@/lib/config/pricing';
 import {
   checkRateLimit,
   isValidDeviceId,
@@ -278,8 +280,20 @@ export async function POST(req: NextRequest) {
     if (mcpError) {
       assistantContent = `I parsed your resume (${parsed.skills.length} skills found), but could not fetch live jobs right now: ${mcpError} Please re-upload your resume in a moment to retry job matching.`;
     } else if (enrichedJobs.length === 0) {
-      assistantContent =
-        'I parsed your resume, but no matching jobs were returned by the Alumnx Jobs portal at the moment. You can re-upload your resume later to retry.';
+      let upskillTip = '';
+      try {
+        const kbRes = await retrieveKbChunks(
+          'AI FDE Accelerator beginner program for engineers without prior AI experience',
+          KB_SIMILARITY_THRESHOLD,
+          2
+        );
+        if (kbRes.passedThreshold && kbRes.chunks.length > 0) {
+          upskillTip = `\n\nProgram tip: You can explore the Alumnx AI FDE Accelerator (${kbRes.chunks.map((c) => c.section).slice(0, 2).join(', ')}) to build AI engineering skills.`;
+        }
+      } catch {
+        // Ignore KB lookup failure
+      }
+      assistantContent = `I parsed your resume (${parsed.skills.length} skills found), but no matching AI/tech jobs were returned by the Alumnx Jobs portal for this profile right now.${upskillTip}`;
     } else {
       const lines = [
         `I analyzed your resume and found ${enrichedJobs.length} top matching roles:`,
@@ -336,6 +350,21 @@ export async function POST(req: NextRequest) {
         cost_usd: parseMetrics.costUsd,
         latency_ms: parseMetrics.latencyMs,
       }),
+      ...(explanation.embedMetrics && explanation.embedMetrics.inputTokens > 0
+        ? [
+            supabase.from('usage_events').insert({
+              conversation_id: conversationId,
+              message_id: assistantMsgRow.id,
+              stage: 'kb_embed',
+              model: explanation.embedMetrics.model,
+              input_tokens: explanation.embedMetrics.inputTokens,
+              output_tokens: 0,
+              cost_usd: explanation.embedMetrics.costUsd,
+              latency_ms: explanation.embedMetrics.latencyMs,
+              estimated: Boolean(explanation.embedMetrics.estimated),
+            }),
+          ]
+        : []),
       ...(explanation.metrics.inputTokens > 0 || explanation.metrics.outputTokens > 0
         ? [
             supabase.from('usage_events').insert({
