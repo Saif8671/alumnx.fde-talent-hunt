@@ -156,7 +156,8 @@ export async function processSkillConfirmation(input: ConfirmSkillInput) {
     const currentRanked = scoreAndRankJobs(
       rawCandidates,
       parsedProfile,
-      updatedSelfReported
+      updatedSelfReported,
+      25
     );
     const nextGapSkill = pickNextGapSkill(currentRanked, rejectedSkills);
 
@@ -219,11 +220,13 @@ export async function processSkillConfirmation(input: ConfirmSkillInput) {
   }
 
   // Confirmed: re-score jobs with self-reported skill added
-  const reRanked = scoreAndRankJobs(
+  const allReRanked = scoreAndRankJobs(
     rawCandidates,
     parsedProfile,
-    updatedSelfReported
+    updatedSelfReported,
+    25
   );
+  const reRanked = allReRanked.slice(0, 5);
 
   let explanation: Awaited<ReturnType<typeof explainJobsAndSuggestPrograms>>;
   try {
@@ -251,7 +254,7 @@ export async function processSkillConfirmation(input: ConfirmSkillInput) {
     reason: explanation.reasonsByJobId[j.id] ?? '',
   }));
 
-  const nextGapSkill = pickNextGapSkill(enrichedJobs, rejectedSkills);
+  const nextGapSkill = pickNextGapSkill(allReRanked, rejectedSkills);
 
   const lines = [
     `Added "${input.skill}" as a self-reported skill and updated your job ranking:`,

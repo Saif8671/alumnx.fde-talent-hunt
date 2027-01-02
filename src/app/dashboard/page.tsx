@@ -192,13 +192,6 @@ function downloadInsightsCsv(data: DashboardData) {
   URL.revokeObjectURL(url);
 }
 
-const ADMIN_KEY_STORAGE = 'alumnx_dashboard_admin_key';
-
-function getStoredAdminKey(): string {
-  if (typeof window === 'undefined') return '';
-  return sessionStorage.getItem(ADMIN_KEY_STORAGE) ?? '';
-}
-
 export default function DashboardPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -207,8 +200,6 @@ export default function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [needsPasscode, setNeedsPasscode] = useState(false);
-  const [passcodeInput, setPasscodeInput] = useState('');
 
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
   const [convDetail, setConvDetail] = useState<ConversationDetail | null>(null);
@@ -222,20 +213,11 @@ export default function DashboardPage() {
       if (from) params.set('from', from);
       if (to) params.set('to', to);
       if (hideSeeded) params.set('hideSeeded', 'true');
-      const adminKey = getStoredAdminKey();
-      const res = await fetch(`/api/dashboard?${params.toString()}`, {
-        headers: adminKey ? { 'x-admin-key': adminKey } : {},
-      });
+      const res = await fetch(`/api/dashboard?${params.toString()}`);
       const json = await res.json();
-      if (res.status === 401) {
-        setNeedsPasscode(true);
-        setData(null);
-        return;
-      }
       if (!res.ok) {
         throw new Error(json.error || 'Failed to load dashboard.');
       }
-      setNeedsPasscode(false);
       setData(json);
     } catch (err) {
       setError(
@@ -252,17 +234,10 @@ export default function DashboardPage() {
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     if (hideSeeded) params.set('hideSeeded', 'true');
-    const adminKey = getStoredAdminKey();
 
-    fetch(`/api/dashboard?${params.toString()}`, {
-      headers: adminKey ? { 'x-admin-key': adminKey } : {},
-    })
+    fetch(`/api/dashboard?${params.toString()}`)
       .then(async (res) => {
         const json = await res.json();
-        if (res.status === 401) {
-          if (active) setNeedsPasscode(true);
-          return null;
-        }
         if (!res.ok) {
           throw new Error(json.error || 'Failed to load dashboard.');
         }
@@ -270,7 +245,6 @@ export default function DashboardPage() {
       })
       .then((json) => {
         if (active && json) {
-          setNeedsPasscode(false);
           setData(json);
           setError(null);
         }
@@ -291,24 +265,12 @@ export default function DashboardPage() {
     };
   }, [from, to, hideSeeded]);
 
-  const handlePasscodeSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = passcodeInput.trim();
-    if (!trimmed) return;
-    sessionStorage.setItem(ADMIN_KEY_STORAGE, trimmed);
-    setPasscodeInput('');
-    await fetchDashboard();
-  };
-
   const openDetail = async (id: string) => {
     setSelectedConvId(id);
     setLoadingDetail(true);
     setConvDetail(null);
     try {
-      const adminKey = getStoredAdminKey();
-      const res = await fetch(`/api/dashboard/conversations/${id}`, {
-        headers: adminKey ? { 'x-admin-key': adminKey } : {},
-      });
+      const res = await fetch(`/api/dashboard/conversations/${id}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load details.');
       setConvDetail(json);
@@ -418,33 +380,7 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {needsPasscode ? (
-          <form
-            onSubmit={handlePasscodeSubmit}
-            className="mx-auto mt-12 max-w-sm rounded-xl border border-[#e9edef] bg-white p-6 shadow-xs space-y-4"
-          >
-            <h2 className="text-base font-semibold text-[#075E54]">
-              Dashboard Passcode Required
-            </h2>
-            <p className="text-xs text-[#667781]">
-              Enter the admin key to view analytics. It will be stored in this
-              tab&apos;s sessionStorage.
-            </p>
-            <input
-              type="password"
-              value={passcodeInput}
-              onChange={(e) => setPasscodeInput(e.target.value)}
-              placeholder="Enter admin passcode..."
-              className="w-full rounded-lg border border-[#d1d7db] px-3 py-2 text-sm outline-none focus:border-[#008069]"
-            />
-            <button
-              type="submit"
-              className="w-full rounded-lg bg-[#008069] px-4 py-2 text-sm font-medium text-white hover:bg-[#016b58]"
-            >
-              Unlock Dashboard
-            </button>
-          </form>
-        ) : loading && !data ? (
+        {loading && !data ? (
           <div className="rounded-xl bg-white p-12 text-center text-sm text-[#667781] shadow-xs">
             Loading analytics...
           </div>

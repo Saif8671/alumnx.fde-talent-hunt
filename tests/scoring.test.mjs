@@ -84,3 +84,32 @@ test('pickNextGapSkill falls back to lower-ranked jobs when top job has no missi
   assert.equal(pickNextGapSkill(ranked, ['Kubernetes']), 'PyTorch');
   assert.equal(pickNextGapSkill(ranked, ['Kubernetes', 'PyTorch']), null);
 });
+
+test('short candidate skills like C, R, AI do not false-match Docker, React, or LangChain', () => {
+  const parsed = {
+    skills: ['Python', 'C', 'R', 'AI'],
+    years_of_experience: 2,
+    education: [],
+    domains: [],
+    roles: ['AI Engineer'],
+    summary: 'Python, C, R, AI.',
+  };
+
+  const jobs = [
+    {
+      id: 'j1',
+      title: 'AI Engineer',
+      company: 'Alumnx Partner',
+      location: 'Remote',
+      url: 'https://alumnx.com/jobs/1',
+      description: 'Python, Docker, React, LangChain, PyTorch',
+      skills: ['Python', 'Docker', 'React', 'LangChain', 'PyTorch'],
+      experienceYears: 2,
+    },
+  ];
+
+  const ranked = scoreAndRankJobs(jobs, parsed, []);
+  assert.deepEqual(ranked[0].matchedSkills, ['Python']);
+  assert.deepEqual(ranked[0].missingSkills, ['Docker', 'React', 'LangChain', 'PyTorch']);
+  assert.equal(pickNextGapSkill(ranked), 'Docker');
+});

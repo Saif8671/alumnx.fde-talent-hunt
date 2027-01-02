@@ -68,6 +68,41 @@ function normalizeSkill(s: string): string {
   return s.trim().toLowerCase();
 }
 
+const SKILL_ALIASES: Record<string, string> = {
+  js: 'javascript',
+  ts: 'typescript',
+  postgres: 'postgresql',
+  node: 'node.js',
+  nodejs: 'node.js',
+  next: 'next.js',
+  nextjs: 'next.js',
+  react: 'react',
+  reactjs: 'react',
+  'react.js': 'react',
+  llm: 'llm',
+  llms: 'llm',
+  'rest apis': 'rest api',
+};
+
+function canonicalizeSkill(s: string): string {
+  const norm = normalizeSkill(s);
+  return SKILL_ALIASES[norm] ?? norm;
+}
+
+function skillsMatch(candidateSkill: string, jobSkill: string): boolean {
+  const c = canonicalizeSkill(candidateSkill);
+  const j = canonicalizeSkill(jobSkill);
+  if (c === j) return true;
+
+  // Avoid false positives from 1-2 char skills (e.g. "c" matching "docker", "ai" matching "langchain")
+  const shorter = c.length <= j.length ? c : j;
+  const longer = c.length <= j.length ? j : c;
+  if (shorter.length < 3) return false;
+
+  const escaped = shorter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(longer);
+}
+
 function extractSkillsFromJob(job: RawJobListing): string[] {
   const found = new Map<string, string>();
   for (const s of job.skills) {
@@ -105,7 +140,8 @@ export function deduplicateJobs(jobs: RawJobListing[]): RawJobListing[] {
 export function scoreAndRankJobs(
   jobs: RawJobListing[],
   parsed: ParsedResume,
-  selfReportedSkills: string[] = []
+  selfReportedSkills: string[] = [],
+  limit = 5
 ): ScoredJob[] {
   const deduped = deduplicateJobs(jobs);
   const candidateSkills = new Set(
@@ -122,12 +158,8 @@ export function scoreAndRankJobs(
     const missingSkills: string[] = [];
 
     for (const js of jobSkills) {
-      const norm = normalizeSkill(js);
       if (
-        candidateSkills.has(norm) ||
-        Array.from(candidateSkills).some(
-          (cs) => cs.includes(norm) || norm.includes(cs)
-        )
+        Array.from(candidateSkills).some((cs) => skillsMatch(cs, js))
       ) {
         matchedSkills.push(js);
       } else {
@@ -182,7 +214,7 @@ export function scoreAndRankJobs(
     };
   });
 
-  return scored.sort((a, b) => b.fitScore - a.fitScore).slice(0, 5);
+  return scored.sort((a, b) => b.fitScore - a.fitScore).slice(0, limit);
 }
 
 /**

@@ -242,7 +242,8 @@ export async function POST(req: NextRequest) {
 
     // Step 3: Merge, deduplicate, and score in code
     const deduped = deduplicateJobs(mcpJobs);
-    const topJobs = scoreAndRankJobs(deduped, parsed, []);
+    const allRanked = scoreAndRankJobs(deduped, parsed, [], 25);
+    const topJobs = allRanked.slice(0, 5);
 
     // Step 4 & 6: Explain + check kb_chunks for program week
     let explanation: Awaited<ReturnType<typeof explainJobsAndSuggestPrograms>>;
@@ -273,8 +274,8 @@ export async function POST(req: NextRequest) {
       reason: explanation.reasonsByJobId[j.id] ?? '',
     }));
 
-    // Step 5: Pick most important missing skill across top ranked jobs
-    const gapSkill = pickNextGapSkill(enrichedJobs);
+    // Step 5: Pick most important missing skill across top ranked jobs (falling back to remaining candidates)
+    const gapSkill = pickNextGapSkill(allRanked);
 
     let assistantContent = '';
     if (mcpError) {
